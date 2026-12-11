@@ -11,6 +11,20 @@ function getAllowedOrigins(): Set<string> {
   } catch {
     // Unconfigured production origin handled downstream
   }
+  const vercelHosts = [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+  ];
+  for (const host of vercelHosts) {
+    if (!host) continue;
+    const normalized = host.startsWith("http") ? host : `https://${host}`;
+    try {
+      allowed.add(new URL(normalized).origin);
+    } catch {
+      // Ignore malformed deployment URL
+    }
+  }
   const extra = process.env.CORS_ALLOWED_ORIGINS;
   if (extra) {
     for (const raw of extra.split(",")) {
@@ -24,6 +38,25 @@ function getAllowedOrigins(): Set<string> {
     }
   }
   return allowed;
+}
+
+function isSameRequestOrigin(request: NextRequest, requestOrigin: string): boolean {
+  try {
+    const originUrl = new URL(requestOrigin);
+    if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
+      return false;
+    }
+    const fetchSite = request.headers.get("sec-fetch-site");
+    if (fetchSite && fetchSite !== "same-origin") {
+      return false;
+    }
+    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const requestHost = forwardedHost || request.headers.get("host") || request.nextUrl.host;
+    if (!requestHost) return false;
+    return originUrl.host.toLowerCase() === requestHost.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 function getBucketConfig(pathname: string): { bucket: string; limit: number; windowSeconds: number } {
@@ -92,16 +125,20 @@ export function proxy(request: NextRequest) {
 
   // 2. CSRF Defense-in-Depth on State-Changing API Requests (Origin + Sec-Fetch-Site)
   if (pathname.startsWith("/api/") && MUTATING_METHODS.has(request.method) && !isWebhook) {
-    if (requestOrigin && !allowedOrigins.has(requestOrigin)) {
-      return NextResponse.json(
-        { error: "Cross-origin state mutation denied" },
-        { status: 403 }
-      );
-    }
     const fetchSite = request.headers.get("sec-fetch-site");
     if (fetchSite === "cross-site") {
       return NextResponse.json(
         { error: "Cross-site request blocked by CSRF policy" },
+        { status: 403 }
+      );
+    }
+    if (
+      requestOrigin &&
+      !allowedOrigins.has(requestOrigin) &&
+      !isSameRequestOrigin(request, requestOrigin)
+    ) {
+      return NextResponse.json(
+        { error: "Cross-origin state mutation denied" },
         { status: 403 }
       );
     }
