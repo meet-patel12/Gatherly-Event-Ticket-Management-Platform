@@ -194,19 +194,18 @@ All seed scripts are located in [`src/db/`](src/db/) and run via `tsx`:
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/meetesh032-svg/Event-Management-System.git
-cd "event management"
+git clone https://github.com/meet-patel12/Gatherly-Event-Ticket-Management-Platform.git
+cd Gatherly-Event-Ticket-Management-Platform
 
 # 2. Install dependencies
 npm install
 
-# 3. Create environment file
-cp .env.example .env
+# 3. Create .env in the project root (see Environment Configuration below)
 ```
 
 ### Environment Configuration
 
-Configure required variables in `.env` (see [`.env.example`](.env.example) for the complete list):
+Create a `.env` file in the project root and configure the required variables:
 
 ```env
 # Database (PostgreSQL / Neon)
@@ -222,7 +221,7 @@ CRON_SECRET="replace-with-random-secret"
 PAYMENT_ENVIRONMENT="sandbox"
 ```
 
-Additional optional variables in [`.env.example`](.env.example) configure Stripe, Razorpay, Cashfree, PhonePe, PayPal, PayU, CCAvenue, SMTP email (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`), OAuth providers, and `DEMO_SEED_PASSWORD` (for local seeding).
+Additional optional variables configure Stripe (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`), Razorpay (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`), Cashfree (`CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`), PhonePe (`PHONEPE_MERCHANT_ID`, `PHONEPE_SALT_KEY`, `PHONEPE_SALT_INDEX`), PayPal (`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`), PayU (`PAYU_MERCHANT_KEY`, `PAYU_MERCHANT_SALT`), CCAvenue (`CCAVENUE_MERCHANT_ID`, `CCAVENUE_ACCESS_CODE`, `CCAVENUE_WORKING_KEY`), SMTP email (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`), OAuth providers, and `DEMO_SEED_PASSWORD` (for local seeding).
 
 ### Push Schema, RLS & Seed Events
 
@@ -303,4 +302,4 @@ Visit `http://localhost:3000` in your browser.
 
 ## License
 
-Developed for educational and academic evaluation purposes as a College Mini Project.
+Licensed under the [MIT License](LICENSE). Developed for educational and academic evaluation purposes as a College Mini Project.
