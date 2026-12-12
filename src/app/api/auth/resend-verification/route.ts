@@ -1,14 +1,14 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { generateSecureToken, hashToken } from "@/lib/auth-service";
-import { getTrustedAppOrigin } from "@/lib/app-url";
+import { getRequestAppOrigin } from "@/lib/app-url";
 import { sendEmail } from "@/lib/email";
 import { escapeHtml } from "@/lib/sanitize";
 
-export async function POST() {
+export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) {
@@ -27,7 +27,7 @@ export async function POST() {
       .set({ emailVerificationToken: hashedVerificationToken })
       .where(eq(users.id, user.id));
 
-    const verificationUrl = `${getTrustedAppOrigin()}/verify-email?token=${rawVerificationToken}`;
+    const verificationUrl = `${getRequestAppOrigin(req)}/verify-email?token=${rawVerificationToken}`;
     await sendEmail({
       to: user.email,
       subject: "Verify your Gatherly email address",

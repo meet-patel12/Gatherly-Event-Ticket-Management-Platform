@@ -13,6 +13,7 @@ import {
 } from "../types";
 import crypto from "crypto";
 import { safeCompareSecret } from "../crypto-utils";
+import { getTrustedAppOrigin } from "@/lib/app-url";
 
 export class PhonePeProvider implements IPaymentProvider {
   readonly id: PaymentGatewayId = "phonepe";
@@ -168,7 +169,7 @@ export class PhonePeProvider implements IPaymentProvider {
         merchantTransactionId: refundTxnId,
         originalTransactionId: input.transactionId,
         amount: Math.round(input.amountCents),
-        callbackUrl: `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/api/payments/webhook/phonepe`,
+        callbackUrl: `${getTrustedAppOrigin()}/api/payments/webhook/phonepe`,
       };
 
       const base64Payload = Buffer.from(JSON.stringify(payloadObj)).toString("base64");

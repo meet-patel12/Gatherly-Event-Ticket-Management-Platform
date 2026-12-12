@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getCurrentUser } from "@/lib/auth";
 import { paymentService } from "@/lib/payments/payment-service";
-import { getTrustedAppOrigin } from "@/lib/app-url";
+import { getRequestAppOrigin } from "@/lib/app-url";
 import { sealScopedPayload } from "@/lib/jwt";
 import { isSecureCookieEnv } from "@/lib/auth-service";
 import { sanitizeText } from "@/lib/sanitize";
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const origin = getTrustedAppOrigin();
+    const origin = getRequestAppOrigin(req);
     const returnUrl = `${origin}/bookings/success?gateway=${encodeURIComponent(String(gatewayId))}`;
     const cancelUrl = `${origin}/checkout?eventId=${encodeURIComponent(String(eventId))}&cancelled=true`;
 

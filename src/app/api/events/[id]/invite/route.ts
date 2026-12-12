@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { events } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { eq } from "drizzle-orm";
-import { getTrustedAppOrigin } from "@/lib/app-url";
+import { getRequestAppOrigin } from "@/lib/app-url";
 import { sendEmail } from "@/lib/email";
 import { escapeHtml } from "@/lib/sanitize";
 
@@ -30,7 +30,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const safeMessage = typeof message === "string" ? message.trim().slice(0, 500) : "";
 
     const inviterName = currentUser.name || "A friend";
-    const origin = getTrustedAppOrigin();
+    const origin = getRequestAppOrigin(req);
     const inviteLink = `${origin}/events/${eventId}?ref=user_${currentUser.id}`;
 
     let sentCount = 0;

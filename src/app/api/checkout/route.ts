@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import crypto from "crypto";
 import { getCurrentUser } from "@/lib/auth";
-import { getTrustedAppOrigin } from "@/lib/app-url";
 import { sealScopedPayload } from "@/lib/jwt";
 import { isSecureCookieEnv } from "@/lib/auth-service";
 import { sanitizeText } from "@/lib/sanitize";
@@ -159,7 +158,6 @@ export async function POST(req: NextRequest) {
 
     const finalAmountCents = Math.max(0, totalCents - discountCents);
 
-    const origin = getTrustedAppOrigin();
     const checkoutSessionId = `sess_${crypto.randomUUID()}`;
     const seatsParam = validatedSeats.length ? `&seats=${encodeURIComponent(JSON.stringify(validatedSeats))}` : "";
     const couponParam = appliedCoupon ? `&coupon=${encodeURIComponent(appliedCoupon)}&discount=${discountCents}` : "";
@@ -181,7 +179,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const checkoutUrl = `${origin}/checkout?session_id=${checkoutSessionId}&eventId=${event.id}&userId=${userId}&amount=${finalAmountCents}&original_amount=${totalCents}&quantity=${quantity}&title=${encodeURIComponent(event.title)}${seatsParam}${couponParam}${guestParam}`;
+    const checkoutUrl = `/checkout?session_id=${checkoutSessionId}&eventId=${event.id}&userId=${userId}&amount=${finalAmountCents}&original_amount=${totalCents}&quantity=${quantity}&title=${encodeURIComponent(event.title)}${seatsParam}${couponParam}${guestParam}`;
 
     return NextResponse.json({
       url: checkoutUrl,

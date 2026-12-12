@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { bookings, events } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
-import { getTrustedAppOrigin } from "@/lib/app-url";
 import { eq } from "drizzle-orm";
 
 export async function POST(
@@ -45,12 +44,11 @@ export async function POST(
       );
     }
 
-    const origin = getTrustedAppOrigin();
     const seatsParam = booking.seats ? `&seats=${encodeURIComponent(booking.seats)}` : "";
     const couponParam = booking.couponCode ? `&coupon=${encodeURIComponent(booking.couponCode)}&discount=${booking.discountCents}` : "";
 
-    // Redirect to real official checkout
-    const retryCheckoutUrl = `${origin}/checkout?eventId=${event.id}&userId=${user.id}&amount=${booking.totalCents}&quantity=${booking.quantity}&title=${encodeURIComponent(event.title)}${seatsParam}${couponParam}`;
+    // Redirect to real official checkout on the current origin
+    const retryCheckoutUrl = `/checkout?eventId=${event.id}&userId=${user.id}&amount=${booking.totalCents}&quantity=${booking.quantity}&title=${encodeURIComponent(event.title)}${seatsParam}${couponParam}`;
 
     return NextResponse.json({
       success: true,

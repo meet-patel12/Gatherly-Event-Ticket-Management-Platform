@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { createAuthSession, generateSecureToken, hashToken } from "@/lib/auth-service";
 import { validatePasswordStrength } from "@/lib/password-policy";
-import { getTrustedAppOrigin } from "@/lib/app-url";
+import { getRequestAppOrigin } from "@/lib/app-url";
 import { sendEmail } from "@/lib/email";
 import { escapeHtml } from "@/lib/sanitize";
 
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
       })
       .returning();
 
-    const verificationUrl = `${getTrustedAppOrigin()}/verify-email?token=${rawVerificationToken}`;
+    const verificationUrl = `${getRequestAppOrigin(req)}/verify-email?token=${rawVerificationToken}`;
     await sendEmail({
       to: user.email,
       subject: "Verify your Gatherly email address",

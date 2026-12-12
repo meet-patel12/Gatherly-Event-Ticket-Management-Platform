@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { hashToken } from "@/lib/auth-service";
-import { getTrustedAppOrigin } from "@/lib/app-url";
+import { getRequestAppOrigin } from "@/lib/app-url";
 
 export async function POST(req: NextRequest) {
   try {
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get("token");
-  const origin = getTrustedAppOrigin();
+  const origin = getRequestAppOrigin(req);
 
   if (!token || !token.trim()) {
     return NextResponse.redirect(new URL("/verify-email?status=missing", origin));

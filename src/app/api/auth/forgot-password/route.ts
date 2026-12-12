@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { generateSecureToken, hashToken } from "@/lib/auth-service";
-import { getTrustedAppOrigin } from "@/lib/app-url";
+import { getRequestAppOrigin } from "@/lib/app-url";
 import { sendEmail } from "@/lib/email";
 import { escapeHtml } from "@/lib/sanitize";
 
@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
       })
       .where(eq(users.id, user.id));
 
-    const resetUrl = `${getTrustedAppOrigin()}/reset-password?token=${rawResetToken}`;
+    const resetUrl = `${getRequestAppOrigin(req)}/reset-password?token=${rawResetToken}`;
     await sendEmail({
       to: user.email,
       subject: "Reset your Gatherly password",
