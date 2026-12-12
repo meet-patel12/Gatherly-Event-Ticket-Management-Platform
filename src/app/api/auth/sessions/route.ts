@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { cookies } from "next/headers";
-import { db } from "@/db";
+import { db, withUserRlsContext } from "@/db";
 import { sessions } from "@/db/schema";
 import { eq, and, ne, desc } from "drizzle-orm";
 
@@ -11,10 +11,14 @@ export async function GET() {
     const cookieStore = await cookies();
     const currentSessionToken = cookieStore.get("sessionId")?.value;
 
-    const userSessions = await db.query.sessions.findMany({
-      where: eq(sessions.userId, user.id),
-      orderBy: [desc(sessions.lastActive)],
-    });
+    const userSessions = await withUserRlsContext(
+      { id: user.id, role: user.role },
+      (tx) =>
+        tx.query.sessions.findMany({
+          where: eq(sessions.userId, user.id),
+          orderBy: [desc(sessions.lastActive)],
+        })
+    );
 
     const formattedSessions = userSessions.map((s) => ({
       id: s.id,
@@ -45,14 +49,16 @@ export async function DELETE(req: NextRequest) {
         return NextResponse.json({ error: "Current session not identified" }, { status: 400 });
       }
 
-      await db
-        .delete(sessions)
-        .where(
-          and(
-            eq(sessions.userId, user.id),
-            ne(sessions.sessionToken, currentSessionToken)
+      await withUserRlsContext({ id: user.id, role: user.role }, (tx) =>
+        tx
+          .delete(sessions)
+          .where(
+            and(
+              eq(sessions.userId, user.id),
+              ne(sessions.sessionToken, currentSessionToken)
+            )
           )
-        );
+      );
 
       return NextResponse.json({
         success: true,
@@ -67,14 +73,16 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    await db
-      .delete(sessions)
-      .where(
-        and(
-          eq(sessions.userId, user.id),
-          eq(sessions.sessionToken, sessionToken)
+    await withUserRlsContext({ id: user.id, role: user.role }, (tx) =>
+      tx
+        .delete(sessions)
+        .where(
+          and(
+            eq(sessions.userId, user.id),
+            eq(sessions.sessionToken, sessionToken)
+          )
         )
-      );
+    );
 
     return NextResponse.json({
       success: true,

@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
-import { createAuthSession, hashToken } from "@/lib/auth-service";
+import { classifyAuthServerError, createAuthSession, hashToken } from "@/lib/auth-service";
 import { decryptMfaSecret, verifyTotpCode } from "@/lib/totp";
 import { safeCompareSecret } from "@/lib/payments/crypto-utils";
 import { checkRateLimit } from "@/lib/rate-limiter";
@@ -111,6 +111,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("Login error:", error instanceof Error ? error.message : "Unknown error");
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    const { status, message } = classifyAuthServerError(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }

@@ -3,7 +3,13 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
-import { createAuthSession, generateSecureToken, hashToken } from "@/lib/auth-service";
+import {
+  classifyAuthServerError,
+  createAuthSession,
+  generateSecureToken,
+  hashToken,
+} from "@/lib/auth-service";
+import { getJwtSecret } from "@/lib/jwt";
 import { validatePasswordStrength } from "@/lib/password-policy";
 import { getRequestAppOrigin } from "@/lib/app-url";
 import { sendEmail } from "@/lib/email";
@@ -27,6 +33,9 @@ export async function POST(req: NextRequest) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return NextResponse.json({ error: "Invalid email address" }, { status: 400 });
     }
+
+    // Validate JWT configuration before creating a new user record
+    getJwtSecret();
 
     const existing = await db.query.users.findFirst({
       where: eq(users.email, normalizedEmail),
@@ -53,17 +62,29 @@ export async function POST(req: NextRequest) {
       })
       .returning();
 
-    const verificationUrl = `${getRequestAppOrigin(req)}/verify-email?token=${rawVerificationToken}`;
-    await sendEmail({
-      to: user.email,
-      subject: "Verify your Gatherly email address",
-      html: `<p>Hi ${escapeHtml(user.name)},</p><p>Confirm your email address by visiting: <a href="${escapeHtml(verificationUrl)}">Verify Email</a></p>`,
-    });
+    try {
+      await createAuthSession(
+        { id: user.id, email: user.email, role: user.role },
+        req
+      );
+    } catch (sessionError) {
+      // Roll back orphaned user record if session issuance fails
+      await db.delete(users).where(eq(users.id, user.id)).catch(() => {});
+      throw sessionError;
+    }
 
-    await createAuthSession(
-      { id: user.id, email: user.email, role: user.role },
-      req
-    );
+    if (process.env.SMTP_HOST) {
+      try {
+        const verificationUrl = `${getRequestAppOrigin(req)}/verify-email?token=${rawVerificationToken}`;
+        await sendEmail({
+          to: user.email,
+          subject: "Verify your Gatherly email address",
+          html: `<p>Hi ${escapeHtml(user.name)},</p><p>Confirm your email address by visiting: <a href="${escapeHtml(verificationUrl)}">Verify Email</a></p>`,
+        });
+      } catch {
+        // Never fail account registration if outbound email dispatch/URL fails
+      }
+    }
 
     return NextResponse.json({
       user: {
@@ -79,6 +100,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("Register error:", error instanceof Error ? error.message : "Unknown error");
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    const { status, message } = classifyAuthServerError(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }

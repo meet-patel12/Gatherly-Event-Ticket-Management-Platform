@@ -90,3 +90,46 @@ test("App URL Helper: Resolves LAN/Vercel origins safely without trusting spoofe
     }
   );
 });
+
+test("Auth Registration Resilience: RLS session context, rollback, and safe error classification", () => {
+  const authServiceSrc = fs.readFileSync(path.join(ROOT, "src/lib/auth-service.ts"), "utf8");
+  assert.match(authServiceSrc, /withUserRlsContext/);
+
+  const registerSrc = fs.readFileSync(
+    path.join(ROOT, "src/app/api/auth/register/route.ts"),
+    "utf8"
+  );
+  assert.match(registerSrc, /getJwtSecret\(\)/);
+  assert.match(registerSrc, /classifyAuthServerError/);
+  assert.match(registerSrc, /db\.delete\(users\)/);
+
+  const inlineScript = `
+    import assert from "node:assert/strict";
+    import { classifyAuthServerError } from "./src/lib/auth-service";
+
+    const jwtErr = classifyAuthServerError(new Error("JWT_SECRET must be set and at least 32 bytes long"));
+    assert.equal(jwtErr.status, 500);
+    assert.match(jwtErr.message, /JWT_SECRET/);
+
+    const dbConnErr = classifyAuthServerError({ message: "Failed query", cause: { code: "ENOTFOUND" } });
+    assert.equal(dbConnErr.status, 503);
+    assert.match(dbConnErr.message, /DATABASE_URL/);
+
+    const schemaErr = classifyAuthServerError({ message: "Failed query", cause: { code: "42P01" } });
+    assert.equal(schemaErr.status, 500);
+    assert.match(schemaErr.message, /db:push/);
+
+    const dupErr = classifyAuthServerError({ cause: { code: "23505" } });
+    assert.equal(dupErr.status, 409);
+  `;
+
+  execFileSync(
+    process.execPath,
+    [path.join(ROOT, "node_modules/tsx/dist/cli.mjs"), "--input-type=module", "-e", inlineScript],
+    {
+      cwd: ROOT,
+      env: { ...process.env, DATABASE_URL: "postgresql://user:pass@127.0.0.1:5432/test" },
+      stdio: "pipe",
+    }
+  );
+});
