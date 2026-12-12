@@ -14,7 +14,8 @@
     "db:seed:surat": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs src/db/bookmyshow-surat-seed.ts",
     "db:seed:stream": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs src/db/bookmyshow-stream-seed.ts",
     "db:seed:plays": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs src/db/bookmyshow-surat-plays-seed.ts",
-    "db:seed:activities": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs src/db/bookmyshow-surat-activities-seed.ts"
+    "db:seed:activities": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs src/db/bookmyshow-surat-activities-seed.ts",
+    "db:update-dates": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs src/db/update-event-dates.ts"
   },
   "dependencies": {
     "@types/bcryptjs": "^2.4.6",

@@ -1,52 +1,23 @@
 import * as dotenv from "dotenv";
-dotenv.config();
-
-import { db } from "./index";
-import { users, events } from "./schema";
-import bcrypt from "bcryptjs";
-import crypto from "crypto";
-import { eq } from "drizzle-orm";
+import { type events } from "./schema";
+import { windowDate } from "./event-date-window";
+import {
+  ensureDemoOrganizer,
+  isDirectExecution,
+  upsertSeedEventsList,
+} from "./seed-runner";
 
 /**
- * BookMyShow SURAT — Real Live Scrape Seed
- * Movies scraped from https://in.bookmyshow.com/explore/home/surat
- * Scraped: November 21, 2026
+ * BookMyShow SURAT — Seed Data
+ * Movies & events scheduled strictly between Dec 14, 2026 and Jan 31, 2027.
  */
-
-async function seedSurat() {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("Refusing to run demo seed script in production.");
-  }
-  console.log("🎬 Seeding BookMyShow SURAT events...");
-
-  const seedSecret = process.env.DEMO_SEED_PASSWORD || crypto.randomBytes(16).toString("hex");
-  const passwordHash = await bcrypt.hash(seedSecret, 12);
-
-  const existingOrganizer = await db.query.users.findFirst({
-    where: eq(users.email, "organizer@demo.com"),
-  });
-
-  let organizerId: number;
-  if (!existingOrganizer) {
-    const [inserted] = await db
-      .insert(users)
-      .values({ name: "Demo Organizer", email: "organizer@demo.com", passwordHash, role: "organizer" })
-      .returning();
-    organizerId = inserted.id;
-  } else {
-    organizerId = existingOrganizer.id;
-  }
-
-  const now = new Date();
-  const d = (days: number, hour = 10, minute = 0) => {
-    const t = new Date(now);
-    t.setDate(t.getDate() + days);
-    t.setHours(hour, minute, 0, 0);
-    return t;
-  };
+export function buildSuratEvents(
+  organizerId: number
+): Array<typeof events.$inferInsert> {
+  const d = windowDate;
 
   // ── REAL Movies from BMS Surat (scraped live) ──────────────────
-  const suratEvents = [
+  return [
     // 🎬 MOVIES — Scraped live from https://in.bookmyshow.com/explore/home/surat
     {
       title: "Party Animals",
@@ -209,8 +180,8 @@ async function seedSurat() {
       description: "A sweeping Telugu romantic epic set against the backdrop of coastal Andhra Pradesh. Two souls separated by circumstance find each other across years and miles, guided by a single star they both watched as children. Visually stunning and emotionally resonant.",
       category: "Movies",
       location: "PVR Cinemas, Surat",
-      startsAt: d(5, 10, 30),
-      endsAt: d(5, 13, 0),
+      startsAt: d(20, 10, 30),
+      endsAt: d(20, 13, 0),
       ticketPriceCents: 22000,
       capacity: 300,
       ticketsRemaining: 230,
@@ -222,8 +193,8 @@ async function seedSurat() {
       description: "A devotional musical drama celebrating the life and teachings of Brindavihari — a divine wandering saint who transforms the lives of everyone he touches through music, compassion, and wisdom. Featuring spectacular classical dance sequences.",
       category: "Movies",
       location: "Cinepolis, Surat",
-      startsAt: d(5, 15, 0),
-      endsAt: d(5, 17, 30),
+      startsAt: d(27, 15, 0),
+      endsAt: d(27, 17, 30),
       ticketPriceCents: 18000,
       capacity: 260,
       ticketsRemaining: 195,
@@ -235,8 +206,8 @@ async function seedSurat() {
       description: "Denis Villeneuve's trilogy concludes in spectacular fashion. Paul Atreides must confront the ultimate destiny that was written for him, as galactic powers collide in the sands of Arrakis. Experience the conclusion of the greatest sci-fi epic of our generation in IMAX 2D.",
       category: "Movies",
       location: "IMAX at PVR, VR Mall Surat",
-      startsAt: d(6, 9, 30),
-      endsAt: d(6, 13, 15),
+      startsAt: d(25, 9, 30),
+      endsAt: d(25, 13, 15),
       ticketPriceCents: 60000,
       capacity: 380,
       ticketsRemaining: 145,
@@ -248,8 +219,8 @@ async function seedSurat() {
       description: "A haunting and visually arresting art-house film that blurs the line between the living and the dead. Set in the ghats of Varanasi, Pyre follows a young woman who can see the unfinished stories of the departed. Dark, atmospheric, and deeply moving.",
       category: "Movies",
       location: "INOX Cinemas, Surat",
-      startsAt: d(6, 17, 0),
-      endsAt: d(6, 19, 15),
+      startsAt: d(31, 17, 0),
+      endsAt: d(31, 19, 15),
       ticketPriceCents: 20000,
       capacity: 220,
       ticketsRemaining: 165,
@@ -302,8 +273,8 @@ async function seedSurat() {
       description: "A side-splitting Gujarati comedy play featuring Surat's most beloved theatre artists. 'Hasya Rang Rang' (Colors of Laughter) weaves together three hilarious stories of family misunderstandings, mix-ups, and mayhem. Performed exclusively in Gujarati.",
       category: "Plays",
       location: "Surat Municipal Theatre, Nanpura",
-      startsAt: d(8, 19, 30),
-      endsAt: d(8, 22, 0),
+      startsAt: d(22, 19, 30),
+      endsAt: d(22, 22, 0),
       ticketPriceCents: 45000,
       capacity: 800,
       ticketsRemaining: 420,
@@ -315,8 +286,8 @@ async function seedSurat() {
       description: "South Gujarat's fastest-growing comedy event! 10 up-and-coming stand-up comedians take the stage for an evening of raw, relatable, and uproarious humour. All in Gujarati, Hindi & English. Great acts, great laughs — terrible life advice guaranteed.",
       category: "Comedy",
       location: "The Sitara Lounge, Surat",
-      startsAt: d(9, 20, 0),
-      endsAt: d(9, 22, 30),
+      startsAt: d(29, 20, 0),
+      endsAt: d(29, 22, 30),
       ticketPriceCents: 59900,
       capacity: 300,
       ticketsRemaining: 185,
@@ -354,8 +325,8 @@ async function seedSurat() {
       description: "Surat's most loved food festival is back! Over 100 stalls serving Surat's legendary street food — Ponk, Locho, Ghari, Surti Undhiyu — alongside national cuisines, craft beverages, and live folk music. The foodie's paradise in the heart of Surat.",
       category: "Food",
       location: "Sarthana Nature Park Grounds, Surat",
-      startsAt: d(15, 11, 0),
-      endsAt: d(17, 22, 0),
+      startsAt: d(34, 11, 0),
+      endsAt: d(36, 22, 0),
       ticketPriceCents: 29900,
       capacity: 8000,
       ticketsRemaining: 4500,
@@ -363,27 +334,25 @@ async function seedSurat() {
       organizerId,
     },
   ];
+}
 
-  let added = 0;
-  let skipped = 0;
-
-  for (const event of suratEvents) {
-    const existing = await db.query.events.findFirst({ where: eq(events.title, event.title) });
-    if (!existing) {
-      await db.insert(events).values(event);
-      console.log(`✅ [${event.category}] ${event.title}`);
-      added++;
-    } else {
-      console.log(`⏭️  Skipped: ${event.title}`);
-      skipped++;
-    }
+async function seedSurat() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Refusing to run demo seed script in production.");
   }
+  dotenv.config();
+  console.log("🎬 Seeding BookMyShow SURAT events...");
 
-  console.log(`\n🎉 Surat seed complete! Added: ${added}, Skipped: ${skipped}`);
+  const organizerId = await ensureDemoOrganizer();
+  const suratEvents = buildSuratEvents(organizerId);
+  await upsertSeedEventsList("Surat seed", suratEvents);
+
   process.exit(0);
 }
 
-seedSurat().catch(err => {
-  console.error("❌ Surat seed failed:", err);
-  process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+  seedSurat().catch((err) => {
+    console.error("❌ Surat seed failed:", err);
+    process.exit(1);
+  });
+}

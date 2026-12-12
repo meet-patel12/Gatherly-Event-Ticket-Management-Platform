@@ -1,59 +1,24 @@
 import * as dotenv from "dotenv";
-dotenv.config();
 
 import { db } from "./index";
-import { users, events } from "./schema";
+import { users, type events } from "./schema";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { eq } from "drizzle-orm";
+import { windowDate } from "./event-date-window";
+import { isDirectExecution, upsertSeedEventsList } from "./seed-runner";
 
 /**
  * BookMyShow-Inspired Seed Data
  * Covers: Movies, Live Concerts, Events, Plays, Sports, Activities
- * Based on real listings from BookMyShow India (November 2026)
+ * Scheduled strictly between Dec 14, 2026 and Jan 31, 2027.
  */
+export function buildBookMyShowEvents(
+  organizerId: number
+): Array<typeof events.$inferInsert> {
+  const d = windowDate;
 
-async function seedBookMyShow() {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("Refusing to run demo seed script in production.");
-  }
-  console.log("🎬 Seeding BookMyShow-inspired events...");
-
-  const seedSecret = process.env.DEMO_SEED_PASSWORD || crypto.randomBytes(16).toString("hex");
-  const passwordHash = await bcrypt.hash(seedSecret, 12);
-
-  // Ensure organizer exists
-  const existingOrganizer = await db.query.users.findFirst({
-    where: eq(users.email, "organizer@demo.com"),
-  });
-
-  let organizerId: number;
-  if (!existingOrganizer) {
-    const [inserted] = await db
-      .insert(users)
-      .values({
-        name: "Demo Organizer",
-        email: "organizer@demo.com",
-        passwordHash,
-        role: "organizer",
-      })
-      .returning();
-    organizerId = inserted.id;
-    console.log("Created organizer: organizer@demo.com");
-  } else {
-    organizerId = existingOrganizer.id;
-    console.log("Organizer already exists.");
-  }
-
-  const now = new Date();
-  const d = (days: number, hour = 10, minute = 0) => {
-    const t = new Date(now);
-    t.setDate(t.getDate() + days);
-    t.setHours(hour, minute, 0, 0);
-    return t;
-  };
-
-  const bmsEvents = [
+  return [
     // ─────────────────────────────────────────────
     // 🎬 MOVIES
     // ─────────────────────────────────────────────
@@ -247,8 +212,8 @@ async function seedBookMyShow() {
         "Coldplay makes their much-anticipated return to India! Chris Martin and band bring their spectacular Music of the Spheres World Tour – the most sustainable and visually stunning concert production ever seen. With LED wristbands, confetti cannons, and songs spanning 25 years.",
       category: "Music",
       location: "Narendra Modi Stadium, Ahmedabad",
-      startsAt: d(28, 19, 0),
-      endsAt: d(28, 23, 0),
+      startsAt: d(35, 19, 0),
+      endsAt: d(35, 23, 0),
       ticketPriceCents: 500000,
       capacity: 100000,
       ticketsRemaining: 8000,
@@ -341,8 +306,8 @@ async function seedBookMyShow() {
         "Asia's biggest electronic music festival returns to Goa! Sunburn 2026 features world-class DJs including Martin Garrix, Hardwell, and KSHMR over 4 epic days. Sprawling stages, immersive art installations, beach vibes, and the best electronic music on the planet.",
       category: "Music",
       location: "Vagator Beach, North Goa",
-      startsAt: d(25, 14, 0),
-      endsAt: d(28, 2, 0),
+      startsAt: d(14, 14, 0),
+      endsAt: d(17, 23, 30),
       ticketPriceCents: 599900,
       capacity: 80000,
       ticketsRemaining: 22000,
@@ -371,8 +336,8 @@ async function seedBookMyShow() {
         "India's biggest pop culture celebration is back! Comic Con Mumbai features celebrity guest panels, cosplay competitions, exclusive merchandise, gaming arenas, artist alley, and exclusive first-looks at upcoming films and comics. The nerd's paradise awaits!",
       category: "Tech",
       location: "Bombay Exhibition Centre, Goregaon, Mumbai",
-      startsAt: d(22, 10, 0),
-      endsAt: d(23, 20, 0),
+      startsAt: d(12, 10, 0),
+      endsAt: d(13, 20, 0),
       ticketPriceCents: 69900,
       capacity: 10000,
       ticketsRemaining: 3500,
@@ -424,8 +389,8 @@ async function seedBookMyShow() {
         "Experience the thrill of the Indian Premier League live! This all-access season pass grants entry to all home matches at your city's stadium. Watch global cricket superstars slug it out under floodlights with roaring crowds. The world's greatest cricket league awaits.",
       category: "Sports",
       location: "Wankhede Stadium, Mumbai",
-      startsAt: d(30, 15, 0),
-      endsAt: d(90, 22, 0),
+      startsAt: d(42, 15, 0),
+      endsAt: d(48, 22, 0),
       ticketPriceCents: 1500000,
       capacity: 33000,
       ticketsRemaining: 8000,
@@ -439,8 +404,8 @@ async function seedBookMyShow() {
         "The ultimate kabaddi showdown! Two titans of Pro Kabaddi League battle it out for the Season 11 championship trophy. With nail-biting raids, tackle-heavy defense, and thousands of passionate fans, PKL Finals is the most electrifying sporting event in India.",
       category: "Sports",
       location: "Gachibowli Indoor Stadium, Hyderabad",
-      startsAt: d(23, 19, 30),
-      endsAt: d(23, 22, 30),
+      startsAt: d(32, 19, 30),
+      endsAt: d(32, 22, 30),
       ticketPriceCents: 55000,
       capacity: 5000,
       ticketsRemaining: 1800,
@@ -454,8 +419,8 @@ async function seedBookMyShow() {
         "Team India hosts Australia in an action-packed T20 International clash. Watch Rohit Sharma, Virat Kohli, and the Men in Blue take on the fierce Aussies in front of a packed, electric crowd. A stadium night cricket experience like no other.",
       category: "Sports",
       location: "M. Chinnaswamy Stadium, Bangalore",
-      startsAt: d(26, 19, 0),
-      endsAt: d(26, 23, 30),
+      startsAt: d(38, 19, 0),
+      endsAt: d(38, 23, 30),
       ticketPriceCents: 120000,
       capacity: 40000,
       ticketsRemaining: 12000,
@@ -488,8 +453,8 @@ async function seedBookMyShow() {
         "A transformative full-day wellness retreat at the foothills of the Himalayas in Rishikesh. Begin with sunrise Hatha Yoga on the Ganges banks, followed by guided Vipassana meditation, Pranayama breathing techniques, Ayurvedic lunch, and sunset Aarti ceremony.",
       category: "Activities",
       location: "Parmarth Niketan Ashram, Rishikesh",
-      startsAt: d(27, 6, 0),
-      endsAt: d(27, 18, 0),
+      startsAt: d(36, 6, 0),
+      endsAt: d(36, 18, 0),
       ticketPriceCents: 350000,
       capacity: 50,
       ticketsRemaining: 22,
@@ -533,8 +498,8 @@ async function seedBookMyShow() {
         "Join award-winning photojournalist Raghu Rai for an exclusive street photography tour through the lanes of Old Delhi. Walk through Chandni Chowk, Jama Masjid, Lal Qila, and spice markets while learning composition, natural lighting, and storytelling through the lens.",
       category: "Activities",
       location: "Chandni Chowk Metro Gate, New Delhi",
-      startsAt: d(29, 7, 0),
-      endsAt: d(29, 12, 0),
+      startsAt: d(40, 7, 0),
+      endsAt: d(40, 12, 0),
       ticketPriceCents: 89900,
       capacity: 20,
       ticketsRemaining: 7,
@@ -567,8 +532,8 @@ async function seedBookMyShow() {
         "An ultra-exclusive 7-course degustation dinner crafted by Michelin-starred chef Vikas Khanna. Each course pairs seasonal Indian ingredients with global techniques, accompanied by sommelier-curated wine pairings and personal storytelling by the chef himself. Only 20 seats.",
       category: "Food",
       location: "Junoon Restaurant, Connaught Place, Delhi",
-      startsAt: d(31, 19, 30),
-      endsAt: d(31, 23, 0),
+      startsAt: d(45, 19, 30),
+      endsAt: d(45, 23, 0),
       ticketPriceCents: 1200000,
       capacity: 20,
       ticketsRemaining: 5,
@@ -577,29 +542,50 @@ async function seedBookMyShow() {
       organizerId,
     },
   ];
+}
 
-  let added = 0;
-  let skipped = 0;
+async function seedBookMyShow() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Refusing to run demo seed script in production.");
+  }
+  dotenv.config();
+  console.log("🎬 Seeding BookMyShow-inspired events...");
 
-  for (const event of bmsEvents) {
-    const existing = await db.query.events.findFirst({
-      where: eq(events.title, event.title),
-    });
-    if (!existing) {
-      await db.insert(events).values(event);
-      console.log(`✅ Added [${event.category}]: ${event.title}`);
-      added++;
-    } else {
-      console.log(`⏭️  Skipped (already exists): ${event.title}`);
-      skipped++;
-    }
+  const seedSecret = process.env.DEMO_SEED_PASSWORD || crypto.randomBytes(16).toString("hex");
+  const passwordHash = await bcrypt.hash(seedSecret, 12);
+
+  // Ensure organizer exists
+  const existingOrganizer = await db.query.users.findFirst({
+    where: eq(users.email, "organizer@demo.com"),
+  });
+
+  let organizerId: number;
+  if (!existingOrganizer) {
+    const [inserted] = await db
+      .insert(users)
+      .values({
+        name: "Demo Organizer",
+        email: "organizer@demo.com",
+        passwordHash,
+        role: "organizer",
+      })
+      .returning();
+    organizerId = inserted.id;
+    console.log("Created organizer: organizer@demo.com");
+  } else {
+    organizerId = existingOrganizer.id;
+    console.log("Organizer already exists.");
   }
 
-  console.log(`\n🎉 BookMyShow seed complete! Added: ${added}, Skipped: ${skipped}`);
+  const bmsEvents = buildBookMyShowEvents(organizerId);
+  await upsertSeedEventsList("BookMyShow seed", bmsEvents);
+
   process.exit(0);
 }
 
-seedBookMyShow().catch((err) => {
-  console.error("❌ BookMyShow seed failed:", err);
-  process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+  seedBookMyShow().catch((err) => {
+    console.error("❌ BookMyShow seed failed:", err);
+    process.exit(1);
+  });
+}

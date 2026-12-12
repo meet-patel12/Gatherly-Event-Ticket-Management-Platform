@@ -1,55 +1,22 @@
 import * as dotenv from "dotenv";
-dotenv.config();
-
-import { db } from "./index";
-import { users, events } from "./schema";
-import bcrypt from "bcryptjs";
-import crypto from "crypto";
-import { eq } from "drizzle-orm";
+import { type events } from "./schema";
+import { windowDate } from "./event-date-window";
+import {
+  ensureDemoOrganizer,
+  isDirectExecution,
+  upsertSeedEventsList,
+} from "./seed-runner";
 
 /**
  * BookMyShow Stream (Online Streaming Events) Seed
- * Scraped directly from: https://in.bookmyshow.com/explore/c/stream?cat=Online%20Streaming%20Events
+ * Scheduled strictly between Dec 14, 2026 and Jan 31, 2027.
  */
+export function buildStreamEvents(
+  organizerId: number
+): Array<typeof events.$inferInsert> {
+  const d = (days: number, hour = 18, minute = 0) => windowDate(days, hour, minute);
 
-async function seedStream() {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("Refusing to run demo seed script in production.");
-  }
-  console.log("📺 Seeding BookMyShow Stream Online Events...");
-
-  const seedSecret = process.env.DEMO_SEED_PASSWORD || crypto.randomBytes(16).toString("hex");
-  const passwordHash = await bcrypt.hash(seedSecret, 12);
-
-  const existingOrganizer = await db.query.users.findFirst({
-    where: eq(users.email, "organizer@demo.com"),
-  });
-
-  let organizerId: number;
-  if (!existingOrganizer) {
-    const [inserted] = await db
-      .insert(users)
-      .values({
-        name: "Demo Organizer",
-        email: "organizer@demo.com",
-        passwordHash,
-        role: "organizer",
-      })
-      .returning();
-    organizerId = inserted.id;
-  } else {
-    organizerId = existingOrganizer.id;
-  }
-
-  const now = new Date();
-  const d = (days: number, hour = 18, minute = 0) => {
-    const t = new Date(now);
-    t.setDate(t.getDate() + days);
-    t.setHours(hour, minute, 0, 0);
-    return t;
-  };
-
-  const streamEvents = [
+  return [
     {
       title: "The Odyssey (BookMyShow Stream Premiere)",
       description:
@@ -57,7 +24,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD/4K)",
       startsAt: d(0, 0, 0),
-      endsAt: d(90, 23, 59),
+      endsAt: d(46, 23, 59),
       ticketPriceCents: 39900, // ₹399 Rent
       capacity: 50000,
       ticketsRemaining: 48900,
@@ -71,7 +38,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(1, 0, 0),
-      endsAt: d(60, 23, 59),
+      endsAt: d(45, 23, 59),
       ticketPriceCents: 24900, // ₹249 Rent
       capacity: 25000,
       ticketsRemaining: 24600,
@@ -85,7 +52,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(2, 0, 0),
-      endsAt: d(60, 23, 59),
+      endsAt: d(45, 23, 59),
       ticketPriceCents: 19900, // ₹199 Rent
       capacity: 20000,
       ticketsRemaining: 19800,
@@ -99,7 +66,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(3, 0, 0),
-      endsAt: d(45, 23, 59),
+      endsAt: d(43, 23, 59),
       ticketPriceCents: 22900,
       capacity: 15000,
       ticketsRemaining: 14750,
@@ -113,7 +80,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(0, 0, 0),
-      endsAt: d(90, 23, 59),
+      endsAt: d(46, 23, 59),
       ticketPriceCents: 14900,
       capacity: 30000,
       ticketsRemaining: 29500,
@@ -127,7 +94,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (Hindi)",
       startsAt: d(1, 12, 0),
-      endsAt: d(60, 23, 59),
+      endsAt: d(45, 23, 59),
       ticketPriceCents: 17900,
       capacity: 20000,
       ticketsRemaining: 19700,
@@ -141,7 +108,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(4, 0, 0),
-      endsAt: d(50, 23, 59),
+      endsAt: d(44, 23, 59),
       ticketPriceCents: 24900,
       capacity: 15000,
       ticketsRemaining: 14800,
@@ -155,7 +122,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(0, 0, 0),
-      endsAt: d(120, 23, 59),
+      endsAt: d(47, 23, 59),
       ticketPriceCents: 14900,
       capacity: 40000,
       ticketsRemaining: 39200,
@@ -169,7 +136,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(0, 0, 0),
-      endsAt: d(90, 23, 59),
+      endsAt: d(46, 23, 59),
       ticketPriceCents: 29900,
       capacity: 35000,
       ticketsRemaining: 34100,
@@ -183,7 +150,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (Hindi)",
       startsAt: d(2, 0, 0),
-      endsAt: d(60, 23, 59),
+      endsAt: d(45, 23, 59),
       ticketPriceCents: 19900,
       capacity: 25000,
       ticketsRemaining: 24700,
@@ -197,7 +164,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (4K HDR)",
       startsAt: d(0, 0, 0),
-      endsAt: d(180, 23, 59),
+      endsAt: d(48, 23, 59),
       ticketPriceCents: 29900,
       capacity: 60000,
       ticketsRemaining: 58500,
@@ -211,7 +178,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(0, 0, 0),
-      endsAt: d(180, 23, 59),
+      endsAt: d(48, 23, 59),
       ticketPriceCents: 19900,
       capacity: 40000,
       ticketsRemaining: 39400,
@@ -225,7 +192,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(0, 0, 0),
-      endsAt: d(180, 23, 59),
+      endsAt: d(48, 23, 59),
       ticketPriceCents: 14900,
       capacity: 30000,
       ticketsRemaining: 29600,
@@ -239,7 +206,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD / Music Special)",
       startsAt: d(0, 0, 0),
-      endsAt: d(120, 23, 59),
+      endsAt: d(47, 23, 59),
       ticketPriceCents: 24900,
       capacity: 35000,
       ticketsRemaining: 34500,
@@ -253,7 +220,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (Premiere)",
       startsAt: d(3, 0, 0),
-      endsAt: d(60, 23, 59),
+      endsAt: d(45, 23, 59),
       ticketPriceCents: 29900,
       capacity: 25000,
       ticketsRemaining: 24650,
@@ -267,7 +234,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(5, 0, 0),
-      endsAt: d(60, 23, 59),
+      endsAt: d(45, 23, 59),
       ticketPriceCents: 34900,
       capacity: 20000,
       ticketsRemaining: 19800,
@@ -281,7 +248,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (4K)",
       startsAt: d(0, 0, 0),
-      endsAt: d(120, 23, 59),
+      endsAt: d(47, 23, 59),
       ticketPriceCents: 14900,
       capacity: 30000,
       ticketsRemaining: 29700,
@@ -295,7 +262,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (4K HDR)",
       startsAt: d(2, 0, 0),
-      endsAt: d(90, 23, 59),
+      endsAt: d(17, 23, 59),
       ticketPriceCents: 19900,
       capacity: 20000,
       ticketsRemaining: 19900,
@@ -309,7 +276,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream (HD)",
       startsAt: d(4, 0, 0),
-      endsAt: d(60, 23, 59),
+      endsAt: d(45, 23, 59),
       ticketPriceCents: 24900,
       capacity: 15000,
       ticketsRemaining: 14850,
@@ -323,7 +290,7 @@ async function seedStream() {
       category: "Stream",
       location: "Online / BookMyShow Stream",
       startsAt: d(6, 0, 0),
-      endsAt: d(45, 23, 59),
+      endsAt: d(43, 23, 59),
       ticketPriceCents: 22900,
       capacity: 18000,
       ticketsRemaining: 17900,
@@ -331,30 +298,25 @@ async function seedStream() {
       organizerId,
     },
   ];
+}
 
-  let added = 0;
-  let skipped = 0;
-
-  for (const item of streamEvents) {
-    const existing = await db.query.events.findFirst({
-      where: eq(events.title, item.title),
-    });
-
-    if (!existing) {
-      await db.insert(events).values(item);
-      console.log(`✅ [Stream] Added: ${item.title}`);
-      added++;
-    } else {
-      console.log(`⏭️  Skipped (already exists): ${item.title}`);
-      skipped++;
-    }
+async function seedStream() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Refusing to run demo seed script in production.");
   }
+  dotenv.config();
+  console.log("📺 Seeding BookMyShow Stream Online Events...");
 
-  console.log(`\n🎉 BookMyShow Stream seed complete! Added: ${added}, Skipped: ${skipped}`);
+  const organizerId = await ensureDemoOrganizer();
+  const streamEvents = buildStreamEvents(organizerId);
+  await upsertSeedEventsList("BookMyShow Stream seed", streamEvents);
+
   process.exit(0);
 }
 
-seedStream().catch((err) => {
-  console.error("❌ BookMyShow Stream seed failed:", err);
-  process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+  seedStream().catch((err) => {
+    console.error("❌ BookMyShow Stream seed failed:", err);
+    process.exit(1);
+  });
+}

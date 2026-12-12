@@ -1,56 +1,22 @@
 import * as dotenv from "dotenv";
-dotenv.config();
-
-import { db } from "./index";
-import { users, events } from "./schema";
-import bcrypt from "bcryptjs";
-import crypto from "crypto";
-import { eq } from "drizzle-orm";
+import { type events } from "./schema";
+import { windowDate } from "./event-date-window";
+import {
+  ensureDemoOrganizer,
+  isDirectExecution,
+  upsertSeedEventsList,
+} from "./seed-runner";
 
 /**
  * BookMyShow Surat Theatre Plays Seed
- * Source category: https://in.bookmyshow.com/explore/plays-surat?cat=PL
- * Iconic Gujarati and Hindi Theatre Plays staged at Surat's premier auditoriums
+ * Scheduled strictly between Dec 14, 2026 and Jan 31, 2027.
  */
+export function buildSuratPlaysEvents(
+  organizerId: number
+): Array<typeof events.$inferInsert> {
+  const d = (days: number, hour = 19, minute = 30) => windowDate(days, hour, minute);
 
-async function seedSuratPlays() {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("Refusing to run demo seed script in production.");
-  }
-  console.log("🎭 Seeding BookMyShow Surat Theatre Plays...");
-
-  const seedSecret = process.env.DEMO_SEED_PASSWORD || crypto.randomBytes(16).toString("hex");
-  const passwordHash = await bcrypt.hash(seedSecret, 12);
-
-  const existingOrganizer = await db.query.users.findFirst({
-    where: eq(users.email, "organizer@demo.com"),
-  });
-
-  let organizerId: number;
-  if (!existingOrganizer) {
-    const [inserted] = await db
-      .insert(users)
-      .values({
-        name: "Demo Organizer",
-        email: "organizer@demo.com",
-        passwordHash,
-        role: "organizer",
-      })
-      .returning();
-    organizerId = inserted.id;
-  } else {
-    organizerId = existingOrganizer.id;
-  }
-
-  const now = new Date();
-  const d = (days: number, hour = 19, minute = 30) => {
-    const t = new Date(now);
-    t.setDate(t.getDate() + days);
-    t.setHours(hour, minute, 0, 0);
-    return t;
-  };
-
-  const suratPlays = [
+  return [
     {
       title: "Welcome Zindagi – Gujarati Natak",
       description:
@@ -71,8 +37,8 @@ async function seedSuratPlays() {
         "A laugh-out-loud romantic Gujarati play about a modern married couple navigating quirky in-laws, high-pressure careers, and hilarious marital misunderstandings. Full of witty one-liners, relatable family situations, and emotional warmth.",
       category: "Plays",
       location: "Gandhi Smruti Bhavan, Nanpura, Surat",
-      startsAt: d(4, 19, 30),
-      endsAt: d(4, 22, 0),
+      startsAt: d(8, 19, 30),
+      endsAt: d(8, 22, 0),
       ticketPriceCents: 35000, // ₹350
       capacity: 850,
       ticketsRemaining: 390,
@@ -85,8 +51,8 @@ async function seedSuratPlays() {
         "An edge-of-the-seat Gujarati psychological suspense thriller. A secluded farmhouse gathering of old college friends turns sinister when an unexpected blackmailer reveals everyone's darkest secrets. Who is playing whom?",
       category: "Plays",
       location: "Sanjeev Kumar Auditorium, Pal, Surat",
-      startsAt: d(7, 20, 30),
-      endsAt: d(7, 23, 0),
+      startsAt: d(14, 20, 30),
+      endsAt: d(14, 23, 0),
       ticketPriceCents: 45000, // ₹450
       capacity: 1100,
       ticketsRemaining: 560,
@@ -99,8 +65,8 @@ async function seedSuratPlays() {
         "Veteran Gujarati stage actors come together in this side-splitting family comedy. When a strict traditional patriarch tries to micromanage his three sons' love marriages, comic chaos erupts in the household. Guaranteed non-stop laughs for the entire family.",
       category: "Plays",
       location: "Science Centre Auditorium, Citylight, Surat",
-      startsAt: d(9, 19, 0),
-      endsAt: d(9, 21, 45),
+      startsAt: d(20, 19, 0),
+      endsAt: d(20, 21, 45),
       ticketPriceCents: 30000, // ₹300
       capacity: 600,
       ticketsRemaining: 210,
@@ -113,8 +79,8 @@ async function seedSuratPlays() {
         "A compelling Hindi social drama revolving around justice, morality, and corporate ethics. Directed by an award-winning NSD alumnus, Kashmakash features intense performances, minimalist stage design, and evocative live background scoring.",
       category: "Plays",
       location: "Sanjeev Kumar Auditorium, Pal, Surat",
-      startsAt: d(12, 18, 30),
-      endsAt: d(12, 21, 0),
+      startsAt: d(26, 18, 30),
+      endsAt: d(26, 21, 0),
       ticketPriceCents: 40000, // ₹400
       capacity: 1100,
       ticketsRemaining: 680,
@@ -127,8 +93,8 @@ async function seedSuratPlays() {
         "An inspiring one-woman musical theatre piece tracing the journey of a small-town girl who overcomes societal barriers to fulfill her dream of becoming a world-renowned dancer. Featuring live classical-contemporary dance integration.",
       category: "Plays",
       location: "Gandhi Smruti Bhavan, Nanpura, Surat",
-      startsAt: d(15, 20, 0),
-      endsAt: d(15, 22, 15),
+      startsAt: d(32, 20, 0),
+      endsAt: d(32, 22, 15),
       ticketPriceCents: 35000, // ₹350
       capacity: 850,
       ticketsRemaining: 410,
@@ -141,8 +107,8 @@ async function seedSuratPlays() {
         "A hilarious take on hospital life and crazy patient encounters in a busy urban clinic. Dr. Parikh just wants a peaceful Sunday, but a series of eccentric hypochondriacs, pushy salesmen, and nosy relatives have other plans.",
       category: "Plays",
       location: "Science Centre Auditorium, Citylight, Surat",
-      startsAt: d(18, 19, 30),
-      endsAt: d(18, 22, 0),
+      startsAt: d(39, 19, 30),
+      endsAt: d(39, 22, 0),
       ticketPriceCents: 25000, // ₹250
       capacity: 600,
       ticketsRemaining: 320,
@@ -150,30 +116,25 @@ async function seedSuratPlays() {
       organizerId,
     },
   ];
+}
 
-  let added = 0;
-  let skipped = 0;
-
-  for (const item of suratPlays) {
-    const existing = await db.query.events.findFirst({
-      where: eq(events.title, item.title),
-    });
-
-    if (!existing) {
-      await db.insert(events).values(item);
-      console.log(`✅ [Plays] Added: ${item.title}`);
-      added++;
-    } else {
-      console.log(`⏭️  Skipped (already exists): ${item.title}`);
-      skipped++;
-    }
+async function seedSuratPlays() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Refusing to run demo seed script in production.");
   }
+  dotenv.config();
+  console.log("🎭 Seeding BookMyShow Surat Theatre Plays...");
 
-  console.log(`\n🎉 Surat Theatre Plays seed complete! Added: ${added}, Skipped: ${skipped}`);
+  const organizerId = await ensureDemoOrganizer();
+  const suratPlays = buildSuratPlaysEvents(organizerId);
+  await upsertSeedEventsList("Surat Theatre Plays seed", suratPlays);
+
   process.exit(0);
 }
 
-seedSuratPlays().catch((err) => {
-  console.error("❌ Surat Plays seed failed:", err);
-  process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+  seedSuratPlays().catch((err) => {
+    console.error("❌ Surat Plays seed failed:", err);
+    process.exit(1);
+  });
+}
