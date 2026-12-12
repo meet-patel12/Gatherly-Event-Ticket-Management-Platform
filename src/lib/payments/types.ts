@@ -6,6 +6,8 @@ export type PaymentGatewayId =
   | "paypal"
   | "payu"
   | "ccavenue"
+  | "demo_upi"
+  | "demo_card"
   | "bank_transfer"
   | "cash_on_event"
   | "free"

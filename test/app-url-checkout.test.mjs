@@ -80,15 +80,15 @@ test("App URL Helper: Resolves LAN/Vercel origins safely without trusting spoofe
     assert.equal(getTrustedAppOrigin(), "https://gatherly.vercel.app");
   `;
 
-  execFileSync(
-    process.execPath,
-    [path.join(ROOT, "node_modules/tsx/dist/cli.mjs"), "--input-type=module", "-e", inlineScript],
-    {
-      cwd: ROOT,
-      env: { ...process.env },
-      stdio: "pipe",
-    }
-  );
+    execFileSync(
+      process.execPath,
+      [path.join(ROOT, "node_modules/tsx/dist/cli.mjs"), "--input-type=module", "-e", inlineScript],
+      {
+        cwd: ROOT,
+        env: { ...process.env },
+        stdio: "pipe",
+      }
+    );
 });
 
 test("Auth Registration Resilience: RLS session context, rollback, and safe error classification", () => {
@@ -176,6 +176,105 @@ test("Payment Gateways: Stripe string metadata serialization & configured provid
     {
       cwd: ROOT,
       env: { ...process.env },
+      stdio: "pipe",
+    }
+  );
+});
+
+test("Demo Checkout Providers: Cash on Theatre, Demo UPI, and Demo Cards validate HMAC tokens", () => {
+  const inlineScript = `
+    import assert from "node:assert/strict";
+    import { paymentRegistry } from "./src/lib/payments/registry";
+
+    const baseInput = (gateway, amountCents) => ({
+      orderId: "ORD-TEST-1001",
+      amountCents,
+      currency: "INR",
+      description: "Test Show Tickets",
+      customer: { name: "Test User", email: "test@example.com", userId: 1 },
+      returnUrl: "http://localhost:3000/bookings/success",
+      cancelUrl: "http://localhost:3000/checkout",
+    });
+
+    // 1. Demo UPI: valid HMAC + VPA succeeds; tampered token or bad VPA fails
+    const upi = paymentRegistry.getProvider("demo_upi");
+    const upiOrder = await upi.createOrder(baseInput("demo_upi", 53540));
+    assert.ok(upiOrder.clientSecret);
+    const upiOk = await upi.verifyPayment({
+      orderId: "ORD-TEST-1001",
+      gatewayPaymentId: upiOrder.gatewayOrderId,
+      gatewaySignature: upiOrder.clientSecret,
+      amountCents: 53540,
+      rawPayload: { upiId: "meet@okaxis", upiApp: "Google Pay" },
+    });
+    assert.equal(upiOk.success, true);
+
+    const upiBadSig = await upi.verifyPayment({
+      orderId: "ORD-TEST-1001",
+      gatewayPaymentId: upiOrder.gatewayOrderId,
+      gatewaySignature: "forged",
+      amountCents: 53540,
+      rawPayload: { upiId: "meet@okaxis" },
+    });
+    assert.equal(upiBadSig.success, false);
+
+    const upiBadVpa = await upi.verifyPayment({
+      orderId: "ORD-TEST-1001",
+      gatewayPaymentId: upiOrder.gatewayOrderId,
+      gatewaySignature: upiOrder.clientSecret,
+      amountCents: 53540,
+      rawPayload: { upiId: "not-a-upi" },
+    });
+    assert.equal(upiBadVpa.success, false);
+
+    // 2. Demo Card: valid HMAC + last4 succeeds; missing last4 fails
+    const card = paymentRegistry.getProvider("demo_card");
+    const cardOrder = await card.createOrder(baseInput("demo_card", 53540));
+    const cardOk = await card.verifyPayment({
+      orderId: "ORD-TEST-1001",
+      gatewayPaymentId: cardOrder.gatewayOrderId,
+      gatewaySignature: cardOrder.clientSecret,
+      amountCents: 53540,
+      rawPayload: { last4: "4242", brand: "Visa (Demo)" },
+    });
+    assert.equal(cardOk.success, true);
+
+    const cardBad = await card.verifyPayment({
+      orderId: "ORD-TEST-1001",
+      gatewayPaymentId: cardOrder.gatewayOrderId,
+      gatewaySignature: cardOrder.clientSecret,
+      amountCents: 53540,
+      rawPayload: { last4: "12" },
+    });
+    assert.equal(cardBad.success, false);
+
+    // 3. Cash on Theatre: valid HMAC succeeds; missing signature stays pending
+    const cash = paymentRegistry.getProvider("cash_on_event");
+    const cashOrder = await cash.createOrder(baseInput("cash_on_event", 53540));
+    const cashPending = await cash.verifyPayment({
+      orderId: "ORD-TEST-1001",
+      gatewayPaymentId: cashOrder.gatewayOrderId,
+      amountCents: 53540,
+    });
+    assert.equal(cashPending.success, false);
+    assert.equal(cashPending.status, "pending");
+
+    const cashOk = await cash.verifyPayment({
+      orderId: "ORD-TEST-1001",
+      gatewayPaymentId: cashOrder.gatewayOrderId,
+      gatewaySignature: cashOrder.clientSecret,
+      amountCents: 53540,
+    });
+    assert.equal(cashOk.success, true);
+    assert.equal(cashOk.status, "succeeded");
+  `;
+
+  execFileSync(
+    process.execPath,
+    [path.join(ROOT, "node_modules/tsx/dist/cli.mjs"), "--input-type=module", "-e", inlineScript],
+    {
+      cwd: ROOT,
+      env: { ...process.env, NODE_ENV: "test", JWT_SECRET: "test-jwt-secret-key-at-least-32-chars!" },
       stdio: "pipe",
     }
   );

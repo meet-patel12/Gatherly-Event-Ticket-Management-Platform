@@ -9,26 +9,30 @@ import {
   RefundPaymentResult,
   GatewayUIInfo,
 } from "../types";
+import { createDemoCheckoutToken, verifyDemoCheckoutToken } from "../crypto-utils";
 
 export class CashOnEventProvider implements IPaymentProvider {
   readonly id: PaymentGatewayId = "cash_on_event";
-  readonly name = "Pay at Box Office / Event Gate";
-  readonly isSandbox = false;
+  readonly name = "Cash on Theatre / Box Office";
+  readonly isSandbox = true;
 
   getUIInfo(): GatewayUIInfo {
     return {
       id: this.id,
-      name: "Pay at Box Office",
+      name: "Cash on Theatre (Box Office)",
       category: "offline",
-      tagline: "Reserve seats online now, pay in cash or card at the venue gate",
-      badge: "Pay Later",
-      isSandbox: false,
+      tagline: "Book seats now and pay cash or card at the theatre box office counter",
+      badge: "Pay at Theatre",
+      popular: true,
+      isSandbox: true,
+      isConfigured: true,
       supportedCurrencies: ["INR"],
     };
   }
 
   async createOrder(input: CreatePaymentOrderInput): Promise<PaymentOrderResult> {
     const boxOfficeToken = `BOX-${Date.now().toString().slice(-6)}`;
+    const challengeToken = createDemoCheckoutToken(input.orderId, this.id, input.amountCents);
 
     return {
       orderId: input.orderId,
@@ -37,26 +41,43 @@ export class CashOnEventProvider implements IPaymentProvider {
       amountCents: input.amountCents,
       currency: "INR",
       status: "created",
-      clientSecret: boxOfficeToken,
+      clientSecret: challengeToken,
       gatewayPayload: {
         token: boxOfficeToken,
-        instructions: "Show this reservation token at the Gatherly Box Office Counter 30 minutes prior to showtime.",
+        amountPayable: `₹${(input.amountCents / 100).toLocaleString("en-IN")}`,
+        instructions:
+          "Show this reservation pass and pay the booking total at the Theatre Box Office Counter 30 minutes before showtime.",
       },
     };
   }
 
   async verifyPayment(input: VerifyPaymentInput): Promise<VerifyPaymentResult> {
+    if (!verifyDemoCheckoutToken(input.orderId, this.id, input.amountCents, input.gatewaySignature)) {
+      return {
+        success: false,
+        transactionId: input.gatewayPaymentId || "",
+        status: "pending",
+        amountCents: 0,
+        currency: "INR",
+        gateway: this.id,
+        errorMessage: "Cash on Theatre reservation requires a valid confirmation token.",
+        paymentMethodDetails: {
+          method: "cash_on_event",
+          bankName: "Theatre Box Office Counter",
+        },
+      };
+    }
+
     return {
-      success: false,
-      transactionId: input.gatewayPaymentId || "",
-      status: "pending",
-      amountCents: 0,
+      success: true,
+      transactionId: input.gatewayPaymentId || `BOX_TXN_${Date.now()}`,
+      status: "succeeded",
+      amountCents: input.amountCents,
       currency: "INR",
       gateway: this.id,
-      errorMessage: "Cash-on-event reservations require gate counter cash verification before confirmation.",
       paymentMethodDetails: {
-        method: "cash_on_event",
-        bankName: "Box Office Gate Counter Collection",
+        method: "cash_on_theatre",
+        bankName: "Theatre Box Office Counter (Pay at Gate)",
       },
     };
   }

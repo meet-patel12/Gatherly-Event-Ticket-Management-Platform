@@ -29,6 +29,8 @@ import {
   Shield,
   Layers,
   Award,
+  QrCode,
+  X,
 } from "lucide-react";
 import { formatRupees } from "@/lib/format";
 import { Button, Badge } from "@/components/ui";
@@ -42,9 +44,11 @@ const iconMap: Record<PaymentGatewayId, React.ElementType> = {
   paypal: Globe,
   payu: CreditCard,
   ccavenue: Landmark,
+  demo_upi: Smartphone,
+  demo_card: CreditCard,
   wallet: Wallet,
   bank_transfer: Landmark,
-  cash_on_event: Layers,
+  cash_on_event: Ticket,
   free: Sparkles,
 };
 
@@ -95,7 +99,7 @@ function CheckoutContent() {
 
   // Active Gateways from Backend Registry
   const [gateways, setGateways] = useState<GatewayUIInfo[]>([]);
-  const [selectedGateway, setSelectedGateway] = useState<PaymentGatewayId>("stripe");
+  const [selectedGateway, setSelectedGateway] = useState<PaymentGatewayId>("demo_upi");
   const [walletBalanceCents, setWalletBalanceCents] = useState<number>(0);
   const [useWallet, setUseWallet] = useState(false);
 
@@ -113,11 +117,29 @@ function CheckoutContent() {
     cancelled ? "Previous payment was cancelled. You can retry with any verified gateway below." : null
   );
   const [offlineReservation, setOfflineReservation] = useState<{
-    gateway: "bank_transfer" | "cash_on_event";
+    gateway: "bank_transfer";
     orderId: string;
     referenceCode: string;
     payload: Record<string, any>;
   } | null>(null);
+
+  // Demo Checkout Modal State (UPI, Cards, Cash on Theatre)
+  const [demoModal, setDemoModal] = useState<{
+    gateway: "demo_upi" | "demo_card" | "cash_on_event";
+    orderId: string;
+    gatewayOrderId: string;
+    signature: string;
+    amountCents: number;
+    payload: Record<string, any>;
+  } | null>(null);
+  const [demoUpiApp, setDemoUpiApp] = useState<"Google Pay" | "PhonePe" | "Paytm" | "BHIM UPI">("Google Pay");
+  const [demoUpiId, setDemoUpiId] = useState("gatherly.demo@okaxis");
+  const [demoCardNumber, setDemoCardNumber] = useState("4242 4242 4242 4242");
+  const [demoCardName, setDemoCardName] = useState(guestName || "Gatherly Demo User");
+  const [demoCardExpiry, setDemoCardExpiry] = useState("12/29");
+  const [demoCardCvv, setDemoCardCvv] = useState("123");
+  const [demoModalError, setDemoModalError] = useState<string | null>(null);
+  const [demoSubmitting, setDemoSubmitting] = useState(false);
 
   // 10-Minute Seat Hold Countdown Timer
   const [timeLeftSeconds, setTimeLeftSeconds] = useState<number>(600);
@@ -410,8 +432,27 @@ function CheckoutContent() {
         return;
       }
 
-      // F. BANK TRANSFER & PAY AT BOX OFFICE: Display pending reservation & settlement instructions
-      if (activeGateway === "bank_transfer" || activeGateway === "cash_on_event") {
+      // F. DEMO CHECKOUT (UPI, Cards, Cash on Theatre): Interactive Demo Modal
+      if (
+        activeGateway === "demo_upi" ||
+        activeGateway === "demo_card" ||
+        activeGateway === "cash_on_event"
+      ) {
+        setIsProcessing(false);
+        setDemoModalError(null);
+        setDemoModal({
+          gateway: activeGateway,
+          orderId: orderData.orderResult.orderId,
+          gatewayOrderId: orderData.orderResult.gatewayOrderId || orderData.orderResult.orderId,
+          signature: orderData.orderResult.clientSecret || "",
+          amountCents: orderData.orderResult.amountCents ?? finalTotalAmount,
+          payload: orderData.orderResult.gatewayPayload || {},
+        });
+        return;
+      }
+
+      // G. BANK TRANSFER: Display pending escrow transfer instructions
+      if (activeGateway === "bank_transfer") {
         setIsProcessing(false);
         setOfflineReservation({
           gateway: activeGateway,
@@ -426,6 +467,86 @@ function CheckoutContent() {
     } catch (err) {
       setIsProcessing(false);
       setPaymentError(err instanceof Error ? err.message : "Payment initialization failed");
+    }
+  };
+
+  const handleConfirmDemoCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!demoModal || demoSubmitting) return;
+    setDemoModalError(null);
+
+    let rawPayload: Record<string, string> = {};
+
+    if (demoModal.gateway === "demo_upi") {
+      const vpa = demoUpiId.trim();
+      if (!/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$/.test(vpa)) {
+        setDemoModalError("Enter a valid UPI ID (e.g., name@okaxis or user@upi).");
+        return;
+      }
+      rawPayload = { upiId: vpa, upiApp: demoUpiApp };
+    } else if (demoModal.gateway === "demo_card") {
+      const digits = demoCardNumber.replace(/\D/g, "");
+      if (digits.length < 13 || digits.length > 19) {
+        setDemoModalError("Enter a valid 13–19 digit card number (or use test card 4242 4242 4242 4242).");
+        return;
+      }
+      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(demoCardExpiry.trim())) {
+        setDemoModalError("Enter expiry in MM/YY format (e.g., 12/29).");
+        return;
+      }
+      if (!/^\d{3,4}$/.test(demoCardCvv.trim())) {
+        setDemoModalError("Enter a valid 3 or 4 digit CVV.");
+        return;
+      }
+      if (!demoCardName.trim()) {
+        setDemoModalError("Enter the cardholder name.");
+        return;
+      }
+      const brand = digits.startsWith("4")
+        ? "Visa"
+        : digits.startsWith("5")
+          ? "Mastercard"
+          : digits.startsWith("6") || digits.startsWith("8")
+            ? "RuPay"
+            : "Card";
+      // Send only masked last4 and brand (never full PAN or CVV)
+      rawPayload = {
+        last4: digits.slice(-4),
+        brand: `${brand} (Demo)`,
+      };
+    } else if (demoModal.gateway === "cash_on_event") {
+      rawPayload = {
+        boxOfficeToken: String(demoModal.payload.token || demoModal.gatewayOrderId),
+      };
+    }
+
+    setDemoSubmitting(true);
+    try {
+      const verifyRes = await fetch("/api/payments/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          gatewayId: demoModal.gateway,
+          orderId: demoModal.orderId,
+          gatewayPaymentId: demoModal.gatewayOrderId,
+          gatewaySignature: demoModal.signature,
+          rawPayload,
+        }),
+      });
+
+      const verifyData = await verifyRes.json();
+      if (!verifyRes.ok) {
+        throw new Error(verifyData.error || "Demo checkout confirmation failed");
+      }
+
+      setDemoModal(null);
+      router.push(
+        `/bookings/success?session_id=${verifyData.booking.stripeSessionId}&booking_ref=${verifyData.booking.reference}`
+      );
+    } catch (err) {
+      setDemoSubmitting(false);
+      setDemoModalError(err instanceof Error ? err.message : "Failed to confirm booking");
     }
   };
 
@@ -769,7 +890,11 @@ function CheckoutContent() {
               <div className="mt-4 p-3.5 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-600 flex items-center gap-2">
                 <ExternalLink className="h-4 w-4 text-gray-400 shrink-0" />
                 <span>
-                  Payments are authenticated securely via official {selectedGateway.toUpperCase()} 3D-Secure protocols.
+                  {selectedGateway === "cash_on_event"
+                    ? "Cash on Theatre reserves your seats immediately; pay at the venue box office counter before showtime."
+                    : selectedGateway === "demo_upi" || selectedGateway === "demo_card"
+                      ? `Instant ${selectedGateway === "demo_upi" ? "Demo UPI" : "Demo Card"} checkout protected by server-signed verification tokens.`
+                      : `Payments are authenticated securely via official ${selectedGateway.replace(/_/g, " ").toUpperCase()} protocols.`}
                 </span>
               </div>
             </div>
@@ -843,33 +968,25 @@ function CheckoutContent() {
                 </div>
               )}
 
-              {/* Offline / Box Office Pending Reservation Card */}
+              {/* Offline Bank Transfer Reservation Card */}
               {offlineReservation && (
                 <div className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
                   <div className="flex items-center gap-2 font-bold text-amber-900">
                     <CheckCircle2 className="h-4 w-4 text-amber-700 shrink-0" />
-                    <span>
-                      {offlineReservation.gateway === "bank_transfer"
-                        ? "Bank Transfer Escrow Reservation Created"
-                        : "Box Office Hold Reservation Created"}
-                    </span>
+                    <span>Bank Transfer Escrow Reservation Created</span>
                   </div>
                   <p className="font-mono text-[11px] bg-white/80 rounded-lg px-2.5 py-1.5 border border-amber-200">
                     Order: {offlineReservation.orderId} • Ref: {offlineReservation.referenceCode}
                   </p>
-                  {offlineReservation.gateway === "bank_transfer" ? (
-                    <div className="space-y-1 text-[11px]">
-                      <p>
-                        <strong>Account:</strong> {offlineReservation.payload.accountNumber} ({offlineReservation.payload.ifscCode})
-                      </p>
-                      <p>
-                        <strong>Bank:</strong> {offlineReservation.payload.bankName}
-                      </p>
-                      <p>{offlineReservation.payload.instructions}</p>
-                    </div>
-                  ) : (
-                    <p className="text-[11px]">{offlineReservation.payload.instructions}</p>
-                  )}
+                  <div className="space-y-1 text-[11px]">
+                    <p>
+                      <strong>Account:</strong> {offlineReservation.payload.accountNumber} ({offlineReservation.payload.ifscCode})
+                    </p>
+                    <p>
+                      <strong>Bank:</strong> {offlineReservation.payload.bankName}
+                    </p>
+                    <p>{offlineReservation.payload.instructions}</p>
+                  </div>
                   <p className="text-[11px] text-amber-800 font-medium">
                     Tickets are issued automatically once settlement is verified.
                   </p>
@@ -886,7 +1003,13 @@ function CheckoutContent() {
                   disabled={isProcessing || timeLeftSeconds <= 0}
                   className="shadow-lg shadow-[#F84464]/30"
                 >
-                  Pay {formatRupees(finalTotalAmount)} via {selectedGateway.toUpperCase()}
+                  {selectedGateway === "cash_on_event"
+                    ? `Reserve & Pay ${formatRupees(finalTotalAmount)} at Theatre`
+                    : selectedGateway === "demo_upi"
+                      ? `Pay ${formatRupees(finalTotalAmount)} via UPI (Demo)`
+                      : selectedGateway === "demo_card"
+                        ? `Pay ${formatRupees(finalTotalAmount)} via Card (Demo)`
+                        : `Pay ${formatRupees(finalTotalAmount)} via ${selectedGateway.replace(/_/g, " ").toUpperCase()}`}
                 </Button>
               </div>
 
@@ -925,6 +1048,249 @@ function CheckoutContent() {
               <div className="mt-5 p-3 rounded-xl bg-gray-50 border border-gray-100 text-[11px] text-gray-500">
                 Please do not refresh or close this window. Your seats are held safely.
               </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Interactive Demo Checkout Modal (UPI, Cards, Cash on Theatre) */}
+      <AnimatePresence>
+        {demoModal && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-sm">
+            <motion.div
+              initial={{ opacity: 0, y: 16, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.98 }}
+              className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl border border-gray-200 overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between bg-gradient-to-r from-gray-950 via-slate-900 to-indigo-950 px-5 py-4 text-white">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-amber-300">
+                    {demoModal.gateway === "demo_upi" ? (
+                      <Smartphone className="h-5 w-5" />
+                    ) : demoModal.gateway === "demo_card" ? (
+                      <CreditCard className="h-5 w-5" />
+                    ) : (
+                      <Ticket className="h-5 w-5" />
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold">
+                      {demoModal.gateway === "demo_upi"
+                        ? "Demo UPI Checkout"
+                        : demoModal.gateway === "demo_card"
+                          ? "Demo Card Checkout"
+                          : "Cash on Theatre Reservation"}
+                    </h3>
+                    <p className="text-[11px] text-gray-300">
+                      Amount: {formatRupees(demoModal.amountCents)} • Order {demoModal.orderId}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !demoSubmitting && setDemoModal(null)}
+                  className="p-1.5 text-gray-400 hover:text-white rounded-lg transition"
+                  aria-label="Close demo checkout"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmDemoCheckout} className="p-5 space-y-4">
+                {demoModal.gateway === "demo_upi" && (
+                  <>
+                    <div className="flex items-center gap-3 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white border border-indigo-200 text-indigo-600">
+                        <QrCode className="h-7 w-7" />
+                      </div>
+                      <div className="text-xs">
+                        <p className="font-bold text-gray-900">Instant Demo UPI Pay</p>
+                        <p className="text-[11px] text-gray-600">
+                          Merchant VPA: <span className="font-mono">{String(demoModal.payload.merchantVpa || "gatherly.tickets@okaxis")}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                        Select UPI App
+                      </label>
+                      <div className="grid grid-cols-4 gap-2">
+                        {(["Google Pay", "PhonePe", "Paytm", "BHIM UPI"] as const).map((app) => (
+                          <button
+                            key={app}
+                            type="button"
+                            onClick={() => setDemoUpiApp(app)}
+                            className={`rounded-lg border px-2 py-2 text-[11px] font-bold transition ${
+                              demoUpiApp === app
+                                ? "border-[#F84464] bg-[#FFF0F3] text-[#F84464]"
+                                : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+                            }`}
+                          >
+                            {app.split(" ")[0]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                        Enter UPI ID / VPA
+                      </label>
+                      <input
+                        type="text"
+                        value={demoUpiId}
+                        onChange={(e) => setDemoUpiId(e.target.value)}
+                        placeholder="yourname@okaxis"
+                        className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-xs text-gray-900 outline-none focus:border-[#F84464]"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {demoModal.gateway === "demo_card" && (
+                  <>
+                    <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-[11px]">
+                      <span className="text-gray-600 font-medium">Quick-fill Visa / Mastercard test card:</span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDemoCardNumber("4242 4242 4242 4242");
+                            setDemoCardExpiry("12/29");
+                            setDemoCardCvv("123");
+                          }}
+                          className="rounded bg-indigo-100 px-2 py-0.5 font-bold text-indigo-700 hover:bg-indigo-200"
+                        >
+                          Visa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDemoCardNumber("5555 5555 5555 4444");
+                            setDemoCardExpiry("10/28");
+                            setDemoCardCvv("456");
+                          }}
+                          className="rounded bg-amber-100 px-2 py-0.5 font-bold text-amber-800 hover:bg-amber-200"
+                        >
+                          Mastercard
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                        Card Number
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={demoCardNumber}
+                        onChange={(e) => setDemoCardNumber(e.target.value)}
+                        placeholder="4242 4242 4242 4242"
+                        maxLength={23}
+                        className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-xs font-mono text-gray-900 outline-none focus:border-[#F84464]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 mb-1">
+                          Expiry (MM/YY)
+                        </label>
+                        <input
+                          type="text"
+                          value={demoCardExpiry}
+                          onChange={(e) => setDemoCardExpiry(e.target.value)}
+                          placeholder="12/29"
+                          maxLength={5}
+                          className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-xs font-mono text-gray-900 outline-none focus:border-[#F84464]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 mb-1">
+                          CVV
+                        </label>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          value={demoCardCvv}
+                          onChange={(e) => setDemoCardCvv(e.target.value)}
+                          placeholder="123"
+                          maxLength={4}
+                          className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-xs font-mono text-gray-900 outline-none focus:border-[#F84464]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                        Cardholder Name
+                      </label>
+                      <input
+                        type="text"
+                        value={demoCardName}
+                        onChange={(e) => setDemoCardName(e.target.value)}
+                        placeholder="Full Name"
+                        className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-xs text-gray-900 outline-none focus:border-[#F84464]"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {demoModal.gateway === "cash_on_event" && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2 text-xs text-amber-950">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold">Box Office Token</span>
+                      <span className="font-mono font-bold bg-white px-2.5 py-0.5 rounded border border-amber-200">
+                        {String(demoModal.payload.token || demoModal.gatewayOrderId)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed">
+                      {String(
+                        demoModal.payload.instructions ||
+                          "Show your digital QR pass and pay the ticket total in cash or card at the Theatre Box Office Counter 30 minutes before showtime."
+                      )}
+                    </p>
+                    <div className="pt-1 border-t border-amber-200/80 flex justify-between text-xs font-bold">
+                      <span>Payable at Theatre Counter</span>
+                      <span>{formatRupees(demoModal.amountCents)}</span>
+                    </div>
+                  </div>
+                )}
+
+                {demoModalError && (
+                  <p className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 font-medium">
+                    {demoModalError}
+                  </p>
+                )}
+
+                <div className="flex items-center gap-2.5 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    onClick={() => !demoSubmitting && setDemoModal(null)}
+                    disabled={demoSubmitting}
+                    className="flex-1"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    isLoading={demoSubmitting}
+                    className="flex-1 shadow-md shadow-[#F84464]/25"
+                  >
+                    {demoModal.gateway === "cash_on_event"
+                      ? "Confirm Theatre Pass"
+                      : `Pay ${formatRupees(demoModal.amountCents)}`}
+                  </Button>
+                </div>
+              </form>
             </motion.div>
           </div>
         )}

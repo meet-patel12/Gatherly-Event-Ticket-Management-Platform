@@ -96,3 +96,37 @@ export function safeCompareSecret(a: string, b: string): boolean {
   const bufB = Buffer.from(b, "utf8");
   return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
 }
+
+function getDemoHmacKey(): string {
+  const secret = process.env.JWT_SECRET;
+  if (secret && secret.length >= 16) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET must be set in production");
+  }
+  return "dev-only-gatherly-demo-hmac-key";
+}
+
+/**
+ * Create a server-bound HMAC challenge token for demo/box-office checkout confirmation.
+ */
+export function createDemoCheckoutToken(
+  orderId: string,
+  gatewayId: string,
+  amountCents: number
+): string {
+  return crypto
+    .createHmac("sha256", getDemoHmacKey())
+    .update(`demo-checkout:${orderId}|${gatewayId}|${amountCents}`)
+    .digest("hex");
+}
+
+export function verifyDemoCheckoutToken(
+  orderId: string,
+  gatewayId: string,
+  amountCents: number,
+  token?: string | null
+): boolean {
+  if (!token) return false;
+  const expected = createDemoCheckoutToken(orderId, gatewayId, amountCents);
+  return safeCompareSecret(expected, token);
+}

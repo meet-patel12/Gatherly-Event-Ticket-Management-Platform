@@ -8,6 +8,8 @@ import { PayUProvider } from "./providers/PayUProvider";
 import { CCAvenueProvider } from "./providers/CCAvenueProvider";
 import { BankTransferProvider } from "./providers/BankTransferProvider";
 import { CashOnEventProvider } from "./providers/CashOnEventProvider";
+import { DemoCardProvider } from "./providers/DemoCardProvider";
+import { DemoUpiProvider } from "./providers/DemoUpiProvider";
 import { FreeEventProvider } from "./providers/FreeEventProvider";
 import { WalletProvider } from "./providers/WalletProvider";
 
@@ -27,26 +29,24 @@ export class PaymentProviderRegistry {
   }
 
   private registerDefaultProviders() {
-    // 1. UPI & Fast Indian Gateways
-    this.register(new RazorpayProvider());
-    this.register(new PhonePeProvider());
-    this.register(new CashfreeProvider());
+    // 1. Instant Demo & Built-In Checkout Options (Always Ready)
+    this.register(new DemoUpiProvider());
+    this.register(new DemoCardProvider());
+    this.register(new CashOnEventProvider());
+    this.register(new WalletProvider());
+    this.register(new BankTransferProvider());
+    this.register(new FreeEventProvider());
 
     // 2. Cards & Global Gateways
     this.register(new StripeProvider());
     this.register(new PayPalProvider());
 
-    // 3. Indian Banking & NetBanking Gateways
+    // 3. UPI & Indian Gateways
+    this.register(new RazorpayProvider());
+    this.register(new PhonePeProvider());
+    this.register(new CashfreeProvider());
     this.register(new PayUProvider());
     this.register(new CCAvenueProvider());
-
-    // 4. In-App Wallet
-    this.register(new WalletProvider());
-
-    // 5. Offline & Special Workflows
-    this.register(new BankTransferProvider());
-    this.register(new CashOnEventProvider());
-    this.register(new FreeEventProvider());
   }
 
   /**
@@ -99,6 +99,8 @@ export class PaymentProviderRegistry {
         return hasEnv("PAYU_MERCHANT_KEY", "PAYU_MERCHANT_SALT");
       case "ccavenue":
         return hasEnv("CCAVENUE_MERCHANT_ID", "CCAVENUE_ACCESS_CODE", "CCAVENUE_WORKING_KEY");
+      case "demo_upi":
+      case "demo_card":
       case "wallet":
       case "bank_transfer":
       case "cash_on_event":
