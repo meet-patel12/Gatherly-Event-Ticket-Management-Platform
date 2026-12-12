@@ -1,4 +1,4 @@
-import { db } from "@/db";
+import { db, withUserRlsContext } from "@/db";
 import {
   events,
   bookings,
@@ -15,7 +15,7 @@ import {
   invoices,
   receipts,
 } from "@/db/schema";
-import { and, eq, gte, inArray, ne, sql, lt } from "drizzle-orm";
+import { and, eq, gte, inArray, ne, or, sql, lt } from "drizzle-orm";
 import { paymentRegistry } from "./registry";
 import {
   PaymentGatewayId,
@@ -156,7 +156,8 @@ export class PaymentService {
         }
       }
 
-      // Hold or refresh holds for these seats
+      // Hold or refresh holds for these seats and sum tier-aware seat prices
+      let seatTotalCents = 0;
       for (const seatNum of validatedSeats) {
         const existingHold = existingHolds.find((h) => h.seatNumber === seatNum && h.userId === userId);
         if (existingHold) {
@@ -164,6 +165,7 @@ export class PaymentService {
             .update(seatReservations)
             .set({ status: "held", heldUntil: holdUntil, updatedAt: new Date() })
             .where(eq(seatReservations.id, existingHold.id));
+          seatTotalCents += existingHold.priceCents ?? event.ticketPriceCents;
         } else {
           await db.insert(seatReservations).values({
             eventId: event.id,
@@ -174,10 +176,11 @@ export class PaymentService {
             status: "held",
             heldUntil: holdUntil,
           });
+          seatTotalCents += event.ticketPriceCents;
         }
       }
 
-      subtotalCents = event.ticketPriceCents * validatedSeats.length;
+      subtotalCents = seatTotalCents;
     } else {
       if (event.ticketsRemaining < reqQuantity) {
         throw new Error(`Only ${event.ticketsRemaining} ticket(s) remaining for this show`);
@@ -208,11 +211,12 @@ export class PaymentService {
       }
     }
 
-    // User wallet balance
+    // User wallet balance & role
     const user = await db.query.users.findFirst({
       where: eq(users.id, userId),
     });
     const userWalletBalance = user?.walletBalanceCents || 0;
+    const userRole = user?.role || "attendee";
 
     const breakdown = this.calculateFeeBreakdown({
       subtotalCents,
@@ -227,33 +231,37 @@ export class PaymentService {
     const provider = paymentRegistry.getProvider(effectiveGatewayId);
 
     const orderId = `ORD-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const totalDiscountCents = breakdown.discountCents + breakdown.promotionDiscountCents;
 
-    // 1. Persist Pending Order in Database
-    const [dbOrder] = await db
-      .insert(orders)
-      .values({
-        orderId,
-        eventId: event.id,
-        userId,
-        gateway: effectiveGatewayId,
-        quantity: reqQuantity,
-        seats: validatedSeats.length ? JSON.stringify(validatedSeats) : null,
-        subtotalCents: breakdown.subtotalCents,
-        platformFeeCents: breakdown.platformFeeCents,
-        convenienceFeeCents: breakdown.convenienceFeeCents,
-        taxesCents: breakdown.taxesCents,
-        discountCents: breakdown.discountCents + breakdown.promotionDiscountCents,
-        walletAmountCents: breakdown.walletDeductionCents,
-        totalAmountCents: breakdown.totalAmountCents,
-        currency: "INR",
-        status: "pending",
-        couponCode: appliedCoupon,
-        customerDetails: JSON.stringify(customer),
-        expiresAt: holdUntil,
-      })
-      .returning();
+    // 1. Persist Pending Order in Database inside RLS context
+    const dbOrder = await withUserRlsContext({ id: userId, role: userRole }, async (tx) => {
+      const [created] = await tx
+        .insert(orders)
+        .values({
+          orderId,
+          eventId: event.id,
+          userId,
+          gateway: effectiveGatewayId,
+          quantity: reqQuantity,
+          seats: validatedSeats.length ? JSON.stringify(validatedSeats) : null,
+          subtotalCents: breakdown.subtotalCents,
+          platformFeeCents: breakdown.platformFeeCents,
+          convenienceFeeCents: breakdown.convenienceFeeCents,
+          taxesCents: breakdown.taxesCents,
+          discountCents: totalDiscountCents,
+          walletAmountCents: breakdown.walletDeductionCents,
+          totalAmountCents: breakdown.totalAmountCents,
+          currency: "INR",
+          status: "pending",
+          couponCode: appliedCoupon,
+          customerDetails: JSON.stringify(customer),
+          expiresAt: holdUntil,
+        })
+        .returning();
+      return created;
+    });
 
-    // 2. Call Official Provider Order Creation
+    // 2. Call Official Provider Order Creation (all metadata values serialized strictly as strings)
     const orderInput: CreatePaymentOrderInput = {
       orderId,
       amountCents: breakdown.totalAmountCents,
@@ -273,59 +281,74 @@ export class PaymentService {
       ],
       metadata: {
         orderId,
-        eventId: event.id,
-        userId,
-        seats: validatedSeats,
-        quantity: reqQuantity,
-        couponCode: appliedCoupon,
-        discountCents,
-        subtotalCents,
-        taxesCents: breakdown.taxesCents,
-        convenienceFeeCents: breakdown.convenienceFeeCents,
-        isGuest: params.isGuest || false,
+        eventId: String(event.id),
+        userId: String(userId),
+        seats: validatedSeats.length ? JSON.stringify(validatedSeats) : "",
+        quantity: String(reqQuantity),
+        coupon: appliedCoupon || "",
+        discount: String(totalDiscountCents),
+        totalCents: String(breakdown.totalAmountCents),
+        subtotalCents: String(subtotalCents),
+        taxesCents: String(breakdown.taxesCents),
+        convenienceFeeCents: String(breakdown.convenienceFeeCents),
+        isGuest: String(Boolean(params.isGuest)),
+        guestEmail: params.isGuest ? customer.email : "",
+        guestName: params.isGuest ? customer.name : "",
       },
       returnUrl,
       cancelUrl,
     };
 
-    const orderResult = await provider.createOrder(orderInput);
+    let orderResult: PaymentOrderResult;
+    try {
+      orderResult = await provider.createOrder(orderInput);
+    } catch (providerErr) {
+      await withUserRlsContext({ id: userId, role: userRole }, async (tx) => {
+        await tx
+          .update(orders)
+          .set({ status: "failed", updatedAt: new Date() })
+          .where(eq(orders.id, dbOrder.id));
+      }).catch(() => {});
+      throw providerErr;
+    }
 
-    // 3. Update Order with Gateway Return Data
-    await db
-      .update(orders)
-      .set({
-        gatewayOrderId: orderResult.gatewayOrderId,
-        clientSecret: orderResult.clientSecret,
-        checkoutUrl: orderResult.checkoutUrl,
-        gatewayPayload: orderResult.gatewayPayload ? JSON.stringify(orderResult.gatewayPayload) : null,
-        updatedAt: new Date(),
-      })
-      .where(eq(orders.id, dbOrder.id));
+    // 3. Update Order & Log Initiated Payment inside RLS context
+    await withUserRlsContext({ id: userId, role: userRole }, async (tx) => {
+      await tx
+        .update(orders)
+        .set({
+          gatewayOrderId: orderResult.gatewayOrderId,
+          clientSecret: orderResult.clientSecret,
+          checkoutUrl: orderResult.checkoutUrl,
+          gatewayPayload: orderResult.gatewayPayload ? JSON.stringify(orderResult.gatewayPayload) : null,
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, dbOrder.id));
 
-    // 4. Log Initiated Payment
-    await db.insert(payments).values({
-      orderId,
-      userId,
-      gateway: effectiveGatewayId,
-      gatewayPaymentId: orderResult.gatewayOrderId || orderId,
-      gatewayOrderId: orderResult.gatewayOrderId,
-      amountCents: breakdown.totalAmountCents,
-      currency: "INR",
-      status: "initiated",
-      paymentMethod: provider.getUIInfo().category,
-    });
-
-    await db.insert(paymentLogs).values({
-      userId,
-      gateway: effectiveGatewayId,
-      transactionId: orderResult.gatewayOrderId,
-      amountCents: breakdown.totalAmountCents,
-      status: "initiated",
-      paymentMethodDetails: JSON.stringify({
+      await tx.insert(payments).values({
         orderId,
+        userId,
         gateway: effectiveGatewayId,
-        breakdown,
-      }),
+        gatewayPaymentId: orderResult.gatewayOrderId || orderId,
+        gatewayOrderId: orderResult.gatewayOrderId,
+        amountCents: breakdown.totalAmountCents,
+        currency: "INR",
+        status: "initiated",
+        paymentMethod: provider.getUIInfo().category,
+      });
+
+      await tx.insert(paymentLogs).values({
+        userId,
+        gateway: effectiveGatewayId,
+        transactionId: orderResult.gatewayOrderId,
+        amountCents: breakdown.totalAmountCents,
+        status: "initiated",
+        paymentMethodDetails: JSON.stringify({
+          orderId,
+          gateway: effectiveGatewayId,
+          breakdown,
+        }),
+      });
     });
 
     return { orderResult, feeBreakdown: breakdown, event, orderId };
@@ -343,10 +366,11 @@ export class PaymentService {
   }) {
     const { verifyInput, authorizedUserId } = params;
 
-    // 1. Find Order from Database
+    // 1. Find Order from Database (supports internal ORD-* ID or gatewayOrderId e.g. PayPal/Stripe/Cashfree)
     const dbOrder = await db.query.orders.findFirst({
-      where: and(
-        eq(orders.orderId, verifyInput.orderId)
+      where: or(
+        eq(orders.orderId, verifyInput.orderId),
+        eq(orders.gatewayOrderId, verifyInput.orderId)
       ),
     });
 
@@ -410,6 +434,9 @@ export class PaymentService {
 
     // 4. Atomic Database Transaction: Confirm Booking, Issue Invoice & Receipt
     return await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT set_config('app.current_user_id', ${String(dbOrder.userId)}, true)`);
+      await tx.execute(sql`SELECT set_config('app.current_user_role', ${"attendee"}, true)`);
+
       // Check idempotency again inside transaction
       const existing = await tx.query.bookings.findFirst({
         where: eq(bookings.stripeSessionId, verification.transactionId || verifyInput.gatewayPaymentId || dbOrder.orderId),

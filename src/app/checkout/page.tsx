@@ -76,7 +76,7 @@ function CheckoutContent() {
   }, [seatsParam]);
 
   const quantity = quantityParam ? parseInt(quantityParam, 10) : parsedSeats.length > 0 ? parsedSeats.length : 1;
-  const initialSubtotal = originalAmountStr
+  const parsedUrlSubtotal = originalAmountStr
     ? parseInt(originalAmountStr, 10)
     : initialAmountStr
     ? parseInt(initialAmountStr, 10)
@@ -84,11 +84,18 @@ function CheckoutContent() {
 
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(3);
   const [eventData, setEventData] = useState<any>(null);
-  const [loadingEvent, setLoadingEvent] = useState(true);
+  const [loadingEvent, setLoadingEvent] = useState(Boolean(eventId));
+
+  const initialSubtotal =
+    parsedUrlSubtotal > 0
+      ? parsedUrlSubtotal
+      : eventData?.ticketPriceCents
+      ? eventData.ticketPriceCents * quantity
+      : 0;
 
   // Active Gateways from Backend Registry
   const [gateways, setGateways] = useState<GatewayUIInfo[]>([]);
-  const [selectedGateway, setSelectedGateway] = useState<PaymentGatewayId>("razorpay");
+  const [selectedGateway, setSelectedGateway] = useState<PaymentGatewayId>("stripe");
   const [walletBalanceCents, setWalletBalanceCents] = useState<number>(0);
   const [useWallet, setUseWallet] = useState(false);
 
@@ -105,6 +112,12 @@ function CheckoutContent() {
   const [paymentError, setPaymentError] = useState<string | null>(
     cancelled ? "Previous payment was cancelled. You can retry with any verified gateway below." : null
   );
+  const [offlineReservation, setOfflineReservation] = useState<{
+    gateway: "bank_transfer" | "cash_on_event";
+    orderId: string;
+    referenceCode: string;
+    payload: Record<string, any>;
+  } | null>(null);
 
   // 10-Minute Seat Hold Countdown Timer
   const [timeLeftSeconds, setTimeLeftSeconds] = useState<number>(600);
@@ -130,28 +143,28 @@ function CheckoutContent() {
 
   // Fetch Event
   useEffect(() => {
-    if (eventId) {
-      fetch(`/api/events/${eventId}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data?.event) setEventData(data.event);
-        })
-        .catch(() => {})
-        .finally(() => setLoadingEvent(false));
-    } else {
-      setLoadingEvent(false);
-    }
+    if (!eventId) return;
+    fetch(`/api/events/${eventId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.event) setEventData(data.event);
+      })
+      .catch(() => {})
+      .finally(() => setLoadingEvent(false));
   }, [eventId]);
 
   // Fetch Available Payment Gateways
   useEffect(() => {
-    fetch(`/api/payments/methods?amount=${initialSubtotal}`)
+    fetch(`/api/payments/methods?amount=${initialSubtotal}`, { credentials: "include" })
       .then((res) => res.json())
       .then((data) => {
         if (data.gateways) {
           setGateways(data.gateways);
           if (data.gateways.length > 0) {
-            setSelectedGateway(data.gateways[0].id);
+            const firstConfigured =
+              data.gateways.find((g: GatewayUIInfo) => g.isConfigured !== false) ||
+              data.gateways[0];
+            setSelectedGateway(firstConfigured.id);
           }
         }
         if (data.userWalletBalanceCents !== undefined) {
@@ -180,6 +193,7 @@ function CheckoutContent() {
       const res = await fetch("/api/coupons/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           code: couponCode.trim(),
           orderTotalCents: initialSubtotal,
@@ -236,6 +250,7 @@ function CheckoutContent() {
     }
 
     setPaymentError(null);
+    setOfflineReservation(null);
     setIsProcessing(true);
     setProcessingStage(`Creating official ${selectedGateway.toUpperCase()} order on backend...`);
 
@@ -244,6 +259,7 @@ function CheckoutContent() {
       const createRes = await fetch("/api/payments/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           eventId: Number(eventId),
           gatewayId: selectedGateway,
@@ -262,9 +278,11 @@ function CheckoutContent() {
         throw new Error(orderData.error || "Failed to create payment order on gateway");
       }
 
+      const activeGateway: PaymentGatewayId = orderData.orderResult?.gateway || selectedGateway;
+
       // 2. Gateway-specific flow routing:
       // A. STRIPE: Hosted checkout with 3DS 2.0
-      if (selectedGateway === "stripe") {
+      if (activeGateway === "stripe") {
         if (orderData.orderResult.checkoutUrl) {
           setProcessingStage("Redirecting to official Stripe 3D-Secure Checkout...");
           window.location.href = orderData.orderResult.checkoutUrl;
@@ -274,7 +292,7 @@ function CheckoutContent() {
       }
 
       // B. RAZORPAY: Official Standard Checkout Modal with HMAC signature verification
-      if (selectedGateway === "razorpay") {
+      if (activeGateway === "razorpay") {
         setProcessingStage("Opening official Razorpay checkout modal...");
         const loaded = await loadRazorpayScript();
         if (!loaded) {
@@ -289,6 +307,7 @@ function CheckoutContent() {
               const verifyRes = await fetch("/api/payments/verify", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                credentials: "include",
                 body: JSON.stringify({
                   gatewayId: "razorpay",
                   orderId: orderData.orderResult.orderId,
@@ -326,21 +345,21 @@ function CheckoutContent() {
 
       // C. CASHFREE, PHONEPE, PAYPAL, CCAVENUE: Official hosted payment redirects
       if (
-        selectedGateway === "cashfree" ||
-        selectedGateway === "phonepe" ||
-        selectedGateway === "paypal" ||
-        selectedGateway === "ccavenue"
+        activeGateway === "cashfree" ||
+        activeGateway === "phonepe" ||
+        activeGateway === "paypal" ||
+        activeGateway === "ccavenue"
       ) {
         if (orderData.orderResult.checkoutUrl) {
-          setProcessingStage(`Redirecting to official ${selectedGateway.toUpperCase()} payment portal...`);
+          setProcessingStage(`Redirecting to official ${activeGateway.toUpperCase()} payment portal...`);
           window.location.href = orderData.orderResult.checkoutUrl;
           return;
         }
-        throw new Error(`${selectedGateway.toUpperCase()} checkout URL was not returned by gateway.`);
+        throw new Error(`${activeGateway.toUpperCase()} checkout URL was not returned by gateway.`);
       }
 
       // D. PAYU: Official PayU Hosted PG Form Submission
-      if (selectedGateway === "payu") {
+      if (activeGateway === "payu") {
         setProcessingStage("Redirecting to official PayU Secure Gateway...");
         const rawActionUrl = orderData.orderResult.gatewayPayload?.actionUrl || "https://secure.payu.in/_payment";
         const parsedAction = new URL(rawActionUrl);
@@ -367,13 +386,14 @@ function CheckoutContent() {
       }
 
       // E. WALLET & FREE: Direct backend debit & confirmation
-      if (selectedGateway === "wallet" || selectedGateway === "free") {
+      if (activeGateway === "wallet" || activeGateway === "free") {
         setProcessingStage("Validating and confirming reservation...");
         const verifyRes = await fetch("/api/payments/verify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          credentials: "include",
           body: JSON.stringify({
-            gatewayId: selectedGateway,
+            gatewayId: activeGateway,
             orderId: orderData.orderResult.orderId,
             gatewayPaymentId: orderData.orderResult.gatewayOrderId || orderData.orderResult.orderId,
           }),
@@ -390,7 +410,19 @@ function CheckoutContent() {
         return;
       }
 
-      throw new Error(`Unsupported payment gateway: ${selectedGateway}`);
+      // F. BANK TRANSFER & PAY AT BOX OFFICE: Display pending reservation & settlement instructions
+      if (activeGateway === "bank_transfer" || activeGateway === "cash_on_event") {
+        setIsProcessing(false);
+        setOfflineReservation({
+          gateway: activeGateway,
+          orderId: orderData.orderResult.orderId,
+          referenceCode: orderData.orderResult.gatewayOrderId || orderData.orderResult.orderId,
+          payload: orderData.orderResult.gatewayPayload || {},
+        });
+        return;
+      }
+
+      throw new Error(`Unsupported payment gateway: ${activeGateway}`);
     } catch (err) {
       setIsProcessing(false);
       setPaymentError(err instanceof Error ? err.message : "Payment initialization failed");
@@ -662,25 +694,30 @@ function CheckoutContent() {
               <div className="space-y-3">
                 {gateways.map((gw) => {
                   const Icon = iconMap[gw.id] || CreditCard;
+                  const isConfigured = gw.isConfigured !== false;
                   const isSelected = selectedGateway === gw.id;
 
                   return (
                     <div
                       key={gw.id}
                       onClick={() => {
+                        if (!isConfigured) return;
                         setSelectedGateway(gw.id);
                         setPaymentError(null);
+                        setOfflineReservation(null);
                       }}
-                      className={`group relative flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all duration-200 select-none ${
-                        isSelected
-                          ? "border-[#F84464] bg-[#FFF0F3]/30 shadow-sm ring-1 ring-[#F84464]"
-                          : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
+                      className={`group relative flex items-center justify-between p-4 rounded-xl border transition-all duration-200 select-none ${
+                        !isConfigured
+                          ? "border-gray-200 bg-gray-50/70 opacity-60 cursor-not-allowed"
+                          : isSelected
+                          ? "border-[#F84464] bg-[#FFF0F3]/30 shadow-sm ring-1 ring-[#F84464] cursor-pointer"
+                          : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50 cursor-pointer"
                       }`}
                     >
                       <div className="flex items-center gap-3.5">
                         <div
                           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                            isSelected
+                            isSelected && isConfigured
                               ? "bg-[#F84464] text-white shadow-md shadow-[#F84464]/20"
                               : "bg-gray-100 text-gray-600 group-hover:bg-gray-200"
                           }`}
@@ -688,28 +725,40 @@ function CheckoutContent() {
                           <Icon className="h-5 w-5" />
                         </div>
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-bold text-gray-900">{gw.name}</span>
-                            {gw.badge && (
-                              <span
-                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                                  isSelected ? "bg-[#F84464] text-white" : "bg-gray-100 text-gray-600"
-                                }`}
-                              >
-                                {gw.badge}
+                            {!isConfigured ? (
+                              <span className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase bg-amber-100 text-amber-800">
+                                Keys Not Set
                               </span>
+                            ) : (
+                              gw.badge && (
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                    isSelected ? "bg-[#F84464] text-white" : "bg-gray-100 text-gray-600"
+                                  }`}
+                                >
+                                  {gw.badge}
+                                </span>
+                              )
                             )}
                           </div>
-                          <p className="text-xs text-gray-500 mt-0.5">{gw.tagline}</p>
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            {!isConfigured
+                              ? "Configure merchant API keys in environment variables to enable this gateway."
+                              : gw.tagline}
+                          </p>
                         </div>
                       </div>
 
                       <div
                         className={`h-5 w-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
-                          isSelected ? "border-[#F84464] bg-[#F84464]" : "border-gray-300 bg-white"
+                          isSelected && isConfigured
+                            ? "border-[#F84464] bg-[#F84464]"
+                            : "border-gray-300 bg-white"
                         }`}
                       >
-                        {isSelected && <div className="h-2 w-2 rounded-full bg-white" />}
+                        {isSelected && isConfigured && <div className="h-2 w-2 rounded-full bg-white" />}
                       </div>
                     </div>
                   );
@@ -791,6 +840,39 @@ function CheckoutContent() {
                     <p className="font-bold">Transaction Notice</p>
                     <p className="mt-0.5 leading-relaxed">{paymentError}</p>
                   </div>
+                </div>
+              )}
+
+              {/* Offline / Box Office Pending Reservation Card */}
+              {offlineReservation && (
+                <div className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                  <div className="flex items-center gap-2 font-bold text-amber-900">
+                    <CheckCircle2 className="h-4 w-4 text-amber-700 shrink-0" />
+                    <span>
+                      {offlineReservation.gateway === "bank_transfer"
+                        ? "Bank Transfer Escrow Reservation Created"
+                        : "Box Office Hold Reservation Created"}
+                    </span>
+                  </div>
+                  <p className="font-mono text-[11px] bg-white/80 rounded-lg px-2.5 py-1.5 border border-amber-200">
+                    Order: {offlineReservation.orderId} • Ref: {offlineReservation.referenceCode}
+                  </p>
+                  {offlineReservation.gateway === "bank_transfer" ? (
+                    <div className="space-y-1 text-[11px]">
+                      <p>
+                        <strong>Account:</strong> {offlineReservation.payload.accountNumber} ({offlineReservation.payload.ifscCode})
+                      </p>
+                      <p>
+                        <strong>Bank:</strong> {offlineReservation.payload.bankName}
+                      </p>
+                      <p>{offlineReservation.payload.instructions}</p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px]">{offlineReservation.payload.instructions}</p>
+                  )}
+                  <p className="text-[11px] text-amber-800 font-medium">
+                    Tickets are issued automatically once settlement is verified.
+                  </p>
                 </div>
               )}
 

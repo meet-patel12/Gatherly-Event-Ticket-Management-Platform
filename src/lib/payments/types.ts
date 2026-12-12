@@ -129,6 +129,7 @@ export interface GatewayUIInfo {
   badge?: string;
   popular?: boolean;
   isSandbox: boolean;
+  isConfigured?: boolean;
   supportedCurrencies: string[];
 }
 

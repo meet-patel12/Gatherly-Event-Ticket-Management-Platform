@@ -133,3 +133,50 @@ test("Auth Registration Resilience: RLS session context, rollback, and safe erro
     }
   );
 });
+
+test("Payment Gateways: Stripe string metadata serialization & configured provider sorting", () => {
+  const stripeSrc = fs.readFileSync(
+    path.join(ROOT, "src/lib/payments/providers/StripeProvider.ts"),
+    "utf8"
+  );
+  assert.match(stripeSrc, /JSON\.stringify\(val\)/);
+  assert.match(stripeSrc, /safeMetadata/);
+
+  const paymentSvcSrc = fs.readFileSync(
+    path.join(ROOT, "src/lib/payments/payment-service.ts"),
+    "utf8"
+  );
+  assert.match(paymentSvcSrc, /eq\(orders\.gatewayOrderId, verifyInput\.orderId\)/);
+  assert.match(paymentSvcSrc, /seats: validatedSeats\.length \? JSON\.stringify\(validatedSeats\) : ""/);
+
+  const inlineScript = `
+    import assert from "node:assert/strict";
+    import { paymentRegistry } from "./src/lib/payments/registry";
+
+    process.env.STRIPE_SECRET_KEY = "sk_test_example123";
+    process.env.RAZORPAY_KEY_ID = "rzp_test_your_razorpay_key_id";
+    process.env.RAZORPAY_KEY_SECRET = "your_razorpay_key_secret";
+
+    assert.equal(paymentRegistry.isProviderConfigured("stripe"), true);
+    assert.equal(paymentRegistry.isProviderConfigured("razorpay"), false);
+    assert.equal(paymentRegistry.isProviderConfigured("wallet"), true);
+
+    const infos = paymentRegistry.getActiveGatewayInfos(50000, "INR");
+    assert.ok(infos.length > 0);
+    assert.equal(infos[0].isConfigured, true);
+    const firstUnconfiguredIdx = infos.findIndex((g) => g.isConfigured === false);
+    if (firstUnconfiguredIdx !== -1) {
+      assert.ok(infos.slice(firstUnconfiguredIdx).every((g) => g.isConfigured === false));
+    }
+  `;
+
+  execFileSync(
+    process.execPath,
+    [path.join(ROOT, "node_modules/tsx/dist/cli.mjs"), "--input-type=module", "-e", inlineScript],
+    {
+      cwd: ROOT,
+      env: { ...process.env },
+      stdio: "pipe",
+    }
+  );
+});

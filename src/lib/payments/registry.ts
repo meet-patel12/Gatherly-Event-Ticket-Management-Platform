@@ -75,18 +75,57 @@ export class PaymentProviderRegistry {
   }
 
   /**
+   * Check whether a provider has usable credentials configured (built-in flows are always ready).
+   */
+  public isProviderConfigured(id: PaymentGatewayId): boolean {
+    const hasEnv = (...keys: string[]) =>
+      keys.every((k) => {
+        const val = (process.env[k] || "").trim();
+        return Boolean(val && !val.includes("your_") && !val.includes("placeholder"));
+      });
+
+    switch (id) {
+      case "stripe":
+        return hasEnv("STRIPE_SECRET_KEY");
+      case "razorpay":
+        return hasEnv("RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET");
+      case "cashfree":
+        return hasEnv("CASHFREE_APP_ID", "CASHFREE_SECRET_KEY");
+      case "phonepe":
+        return hasEnv("PHONEPE_MERCHANT_ID", "PHONEPE_SALT_KEY");
+      case "paypal":
+        return hasEnv("PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET");
+      case "payu":
+        return hasEnv("PAYU_MERCHANT_KEY", "PAYU_MERCHANT_SALT");
+      case "ccavenue":
+        return hasEnv("CCAVENUE_MERCHANT_ID", "CCAVENUE_ACCESS_CODE", "CCAVENUE_WORKING_KEY");
+      case "wallet":
+      case "bank_transfer":
+      case "cash_on_event":
+      case "free":
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
    * Get UI info for all active gateways, optionally filtering by transaction amount.
+   * Sorts configured gateways first so ready-to-pay options are always selected by default.
    */
   public getActiveGatewayInfos(amountCents: number, currency = "INR"): GatewayUIInfo[] {
-    const all = Array.from(this.providers.values()).map((p) => p.getUIInfo());
+    const all = Array.from(this.providers.values()).map((p) => ({
+      ...p.getUIInfo(),
+      isConfigured: this.isProviderConfigured(p.id),
+    }));
 
     if (amountCents === 0) {
-      // For free tickets, prioritize FreeEventProvider
       return all.filter((g) => g.id === "free");
     }
 
-    // Otherwise show all standard gateways except 'free'
-    return all.filter((g) => g.id !== "free" && g.supportedCurrencies.includes(currency));
+    return all
+      .filter((g) => g.id !== "free" && g.supportedCurrencies.includes(currency))
+      .sort((a, b) => Number(b.isConfigured) - Number(a.isConfigured));
   }
 }
 

@@ -49,6 +49,32 @@ export class StripeProvider implements IPaymentProvider {
       // Stripe requires amount in smallest currency unit (paise/cents)
       const unitAmount = Math.max(50, Math.round(input.amountCents));
 
+      const buildStripeReturnUrl = (base: string, extra: Record<string, string>) => {
+        const sep = base.includes("?") ? "&" : "?";
+        const pairs = Object.entries(extra)
+          .filter(([k]) => !base.includes(`${k}=`))
+          .map(([k, v]) => `${k}=${v}`);
+        return pairs.length > 0 ? `${base}${sep}${pairs.join("&")}` : base;
+      };
+
+      const rawMeta: Record<string, unknown> = {
+        orderId: input.orderId,
+        userId: input.customer.userId?.toString() || "",
+        eventId: input.metadata?.eventId?.toString() || "",
+        ...(input.metadata || {}),
+      };
+      const safeMetadata: Record<string, string> = {};
+      for (const [key, val] of Object.entries(rawMeta)) {
+        if (val === undefined || val === null) continue;
+        const serialized =
+          typeof val === "string"
+            ? val
+            : Array.isArray(val) || typeof val === "object"
+              ? JSON.stringify(val)
+              : String(val);
+        safeMetadata[key] = serialized.slice(0, 500);
+      }
+
       const session = await stripe.checkout.sessions.create({
         payment_method_types: ["card"],
         line_items: [
@@ -65,14 +91,15 @@ export class StripeProvider implements IPaymentProvider {
         ],
         mode: "payment",
         customer_email: input.customer.email,
-        success_url: `${input.returnUrl}&session_id={CHECKOUT_SESSION_ID}&gateway=stripe`,
-        cancel_url: `${input.cancelUrl}&gateway=stripe&status=cancelled`,
-        metadata: {
-          orderId: input.orderId,
-          userId: input.customer.userId?.toString() || "",
-          eventId: input.metadata?.eventId?.toString() || "",
-          ...(input.metadata || {}),
-        },
+        success_url: buildStripeReturnUrl(input.returnUrl, {
+          session_id: "{CHECKOUT_SESSION_ID}",
+          gateway: "stripe",
+        }),
+        cancel_url: buildStripeReturnUrl(input.cancelUrl, {
+          gateway: "stripe",
+          status: "cancelled",
+        }),
+        metadata: safeMetadata,
       });
 
       if (!session.url) {

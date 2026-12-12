@@ -82,6 +82,27 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      // If this session corresponds to an application order (ORD-*), complete via paymentService
+      // so orders, payments, invoices, receipts, and wallet deductions settle atomically.
+      const orderLookupId = session.metadata?.orderId || session.id;
+      const matchingOrder = await db.query.orders.findFirst({
+        where: or(eq(orders.orderId, orderLookupId), eq(orders.gatewayOrderId, session.id)),
+      });
+
+      if (matchingOrder) {
+        const result = await paymentService.verifyAndCompletePayment({
+          gatewayId: "stripe",
+          authorizedUserId: matchingOrder.userId ?? authorizedUserId,
+          verifyInput: {
+            orderId: matchingOrder.orderId,
+            gatewayPaymentId: session.id,
+            gatewayOrderId: session.id,
+            amountCents: 0,
+          },
+        });
+        return NextResponse.json(result);
+      }
+
       const booking = await createBookingFromSession(session);
       return NextResponse.json({ booking });
     }
